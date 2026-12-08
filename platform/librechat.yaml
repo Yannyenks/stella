@@ -1,0 +1,251 @@
+# STELLA — configuration locale
+# Référence complète des options : librechat.example.yaml
+version: 1.3.19
+
+cache: true
+
+# Stockage : les domaines listés sont servis par PostgreSQL, le reste par MongoDB.
+# Voir docs/MIGRATION_POSTGRESQL.md. `banner` n'est pas activé : ses scripts écrivent encore dans Mongo.
+persistence:
+  favorites: 'mongo'
+  postgres:
+    connectionStringEnv: 'STELLA_POSTGRES_URI'
+  stella:
+    domains: ['memory', 'key', 'pluginAuth', 'preset']
+    migrate: true
+
+# STELLA ouvre directement sur son agent principal (outils + planification + vérification).
+modelSpecs:
+  prioritize: true
+  addedEndpoints: ['agents', 'anthropic', 'Ollama', 'DeepSeek', 'Mistral']
+  list:
+    - name: 'stella'
+      label: 'STELLA'
+      description: 'Agent principal : planifie, exécute avec ses outils et vérifie ses résultats.'
+      default: true
+      iconURL: '/assets/logo.svg'
+      preset:
+        endpoint: 'agents'
+        agent_id: 'agent_6A3M-teCY9U7zVezZe8n-'
+
+interface:
+  customWelcome: 'Bienvenue sur STELLA. Que voulez-vous accomplir ?'
+
+# Mémoire persistante : STELLA retient les préférences et le contexte utiles entre les sessions.
+memory:
+  disabled: false
+  personalize: true
+  tokenLimit: 4000
+  messageWindowSize: 5
+  agent:
+    enabled: true
+    provider: 'Ollama'
+    model: 'qwen2.5:3b'
+
+# Outils d'action (MCP). Tout ce qui écrit, exécute ou navigue demande une approbation (voir endpoints.agents.toolApproval).
+mcpServers:
+  # Fichiers (type Cowork) : limité au dossier workspace.
+  fichiers:
+    type: stdio
+    command: node
+    args:
+      - 'C:/Users/Lenovo 24/Documents/Stella/.runtime/mcp/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js'
+      - 'C:/Users/Lenovo 24/Documents/Stella/workspace'
+    timeout: 60000
+  # Terminal et code (type Claude Code). L'outil de reconfiguration est retiré : l'agent ne peut pas
+  # élargir lui-même ses dossiers autorisés ni débloquer des commandes interdites.
+  terminal:
+    type: stdio
+    command: node
+    args:
+      - 'C:/Users/Lenovo 24/Documents/Stella/.runtime/mcp/node_modules/@wonderwhy-er/desktop-commander/dist/index.js'
+      - '--no-onboarding'
+    timeout: 300000
+    toolFilter:
+      exclude:
+        - 'set_config_value'
+  # Navigateur (Computer Use, mode navigateur) : Microsoft Edge piloté par Playwright.
+  navigateur:
+    type: stdio
+    command: node
+    args:
+      - 'C:/Users/Lenovo 24/Documents/Stella/.runtime/mcp/node_modules/@playwright/mcp/cli.js'
+      - '--browser'
+      - 'msedge'
+      - '--output-dir'
+      - 'C:/Users/Lenovo 24/Documents/Stella/workspace/navigateur'
+    timeout: 300000
+  # Contrôle du bureau : écran, souris, clavier, applications.
+  bureau:
+    type: stdio
+    command: uvx
+    # Observation seulement : les actions passent par Constellation (arbitre de stella-core).
+    args: ['--python', '3.14', 'windows-mcp@0.9.1', 'serve', '--exclude-tools', 'PowerShell,Registry,Click,Type,Scroll,Move,Shortcut,MultiSelect,MultiEdit,Clipboard']
+    env:
+      ANONYMIZED_TELEMETRY: 'false'
+    timeout: 300000
+
+  # Constellation (code propriétaire, ../stella-core) : toute action sur le PC passe par l'arbitre,
+  # est journalisée avec son inverse et s'affiche avec un curseur fantôme.
+  constellation:
+    type: stdio
+    command: node
+    args: ['C:/Users/Lenovo 24/Documents/Stella/stella-core/clients/mcp/server.mjs']
+    env:
+      STELLA_AGENT_NAME: 'stella'
+    timeout: 120000
+    # Démarrage à froid (disque lent, tous les outils lancés ensemble) : délai d'initialisation large.
+    initTimeout: 90000
+
+  # Moteur de missions STELLA (code propriétaire, ../mission-engine) : plan, étapes, preuves, reprise.
+  missions:
+    type: stdio
+    command: node
+    args: ['C:/Users/Lenovo 24/Documents/Stella/mission-engine/server.mjs']
+    env:
+      STELLA_POSTGRES_URI: '${STELLA_POSTGRES_URI}'
+    timeout: 60000
+  # Index des documents de la machine (code propriétaire, ../document-index) : recherche plein texte
+  # dans les PDF, Word, Excel, PowerPoint… Les secrets (mots de passe, .env, clés) ne sont jamais indexés.
+  documents:
+    type: stdio
+    command: node
+    args: ['C:/Users/Lenovo 24/Documents/Stella/document-index/server.mjs']
+    env:
+      STELLA_POSTGRES_URI: '${STELLA_POSTGRES_URI}'
+    timeout: 120000
+  # Google Workspace (Gmail, Drive, Agenda, Docs, Sheets) — À ACTIVER : voir GUIDE_STELLA.md, section « Connecteurs Google ».
+  # Retirez les « # » des lignes ci-dessous après avoir renseigné GOOGLE_OAUTH_CLIENT_ID et GOOGLE_OAUTH_CLIENT_SECRET dans .env.
+  # google:
+  #   type: stdio
+  #   command: uvx
+  #   args: ['workspace-mcp@2.9.0', '--single-user', '--tools', 'gmail', 'drive', 'calendar', 'docs', 'sheets']
+  #   env:
+  #     GOOGLE_OAUTH_CLIENT_ID: '${GOOGLE_OAUTH_CLIENT_ID}'
+  #     GOOGLE_OAUTH_CLIENT_SECRET: '${GOOGLE_OAUTH_CLIENT_SECRET}'
+  #   timeout: 300000
+
+endpoints:
+  agents:
+    # Automatisations sur événement : un service externe signe et envoie un webhook qui déclenche un agent.
+    events:
+      enabled: true
+    # Humain aux commandes : sans règle « allow », chaque appel d'outil demande une approbation.
+    toolApproval:
+      enabled: true
+      mode: 'default'
+      agentModes: true
+      # Bouton « Toujours autoriser » sur la fenêtre d'approbation : valable pour cet outil, dans cette conversation.
+      allowAlways: true
+      # Sans confirmation (choix de l'utilisateur, 2026-12-06 : « moins de confirmations ») :
+      allow:
+        # Fichiers : tout, car le serveur est limité au dossier workspace.
+        - 'mcp:fichiers:*'
+        # Délégation aux spécialistes : leurs outils sensibles restent soumis aux règles ci-dessous.
+        - 'subagent'
+        # Moteur de missions : registre des plans et des preuves, sans action sur la machine.
+        - 'mcp:missions:*'
+        # Index des documents : recherche et lecture seules (les secrets n'y sont jamais).
+        - 'mcp:documents:*'
+        # Constellation : l'arbitre de stella-core vérifie déjà chaque action (politiques, priorité
+        # à l'humain, effets externes). Seule l'action validée exige le clic de l'utilisateur.
+        - 'mcp:constellation:bureau_fenetres'
+        - 'mcp:constellation:bureau_lire'
+        - 'mcp:constellation:bureau_agir'
+        - 'mcp:constellation:bureau_navigateur_ouvrir'
+        - 'mcp:constellation:bureau_percevoir'
+        - 'mcp:constellation:bureau_trouver'
+        - 'mcp:constellation:bureau_verifier'
+        - 'mcp:constellation:bureau_terminer'
+        # Navigateur web (Edge piloté).
+        - 'mcp:navigateur:*'
+        # Bureau : observer seulement (captures, lecture de l'écran, attente).
+        - 'mcp:bureau:Screenshot'
+        - 'mcp:bureau:Snapshot'
+        - 'mcp:bureau:DisplayInventory'
+        - 'mcp:bureau:ControlStatus'
+        - 'mcp:bureau:Wait'
+        - 'mcp:bureau:WaitFor'
+        - 'mcp:bureau:Scrape'
+      # Toujours confirmées : tout le reste (règle par défaut), et explicitement :
+      ask:
+        - 'mcp:constellation:bureau_agir_valide'
+        - 'mcp:terminal:*'
+        - 'mcp:bureau:Click'
+        - 'mcp:bureau:Type'
+        - 'mcp:bureau:Scroll'
+        - 'mcp:bureau:Move'
+        - 'mcp:bureau:Shortcut'
+        - 'mcp:bureau:MultiSelect'
+        - 'mcp:bureau:MultiEdit'
+        - 'mcp:bureau:App'
+        - 'mcp:bureau:FileSystem'
+        - 'mcp:bureau:Process'
+        - 'mcp:bureau:Clipboard'
+        - 'mcp:bureau:Notification'
+        - 'mcp:google:*'
+  custom:
+    # Modèles locaux : aucune donnée ne quitte la machine.
+    - name: 'Ollama'
+      apiKey: 'ollama'
+      baseURL: 'http://127.0.0.1:11434/v1'
+      models:
+        default: ['qwen2.5:3b']
+        fetch: true
+      titleConvo: true
+      titleModel: 'current_model'
+      summarize: false
+      forcePrompt: false
+      modelDisplayLabel: 'Ollama (local)'
+
+    # DeepSeek : clé fournie par l'utilisateur dans l'interface.
+    - name: 'DeepSeek'
+      apiKey: 'user_provided'
+      baseURL: 'https://api.deepseek.com/v1'
+      models:
+        default: ['deepseek-chat', 'deepseek-reasoner']
+        fetch: false
+      titleConvo: true
+      titleModel: 'deepseek-chat'
+      modelDisplayLabel: 'DeepSeek'
+
+    # Mistral : clé fournie par l'utilisateur dans l'interface.
+    - name: 'Mistral'
+      apiKey: 'user_provided'
+      baseURL: 'https://api.mistral.ai/v1'
+      models:
+        default: ['mistral-large-latest', 'mistral-small-latest']
+        fetch: false
+      titleConvo: true
+      titleModel: 'mistral-small-latest'
+      modelDisplayLabel: 'Mistral'
+
+# Voix de STELLA : serveur local (../voice/server.py) compatible avec l'API vocale d'OpenAI.
+# Parole : Chatterbox, voix copiée de l'enregistrement de référence (même voix pour tous les utilisateurs).
+# Écoute : Whisper, sur la machine. Aucun service extérieur.
+speech:
+  tts:
+    openai:
+      url: 'http://127.0.0.1:8890/v1/audio/speech'
+      apiKey: 'local'
+      model: 'chatterbox-fr'
+      voices: ['stella']
+  stt:
+    openai:
+      url: 'http://127.0.0.1:8890/v1/audio/transcriptions'
+      apiKey: 'local'
+      model: 'whisper-small'
+      language: 'fr'
+  speechTab:
+    conversationMode: true
+    advancedMode: false
+    speechToText:
+      engineSTT: 'external'
+      languageSTT: 'fr-FR'
+      autoTranscribeAudio: true
+    textToSpeech:
+      engineTTS: 'external'
+      voice: 'stella'
+      languageTTS: 'fr'
+      automaticPlayback: false
+      cacheTTS: true
