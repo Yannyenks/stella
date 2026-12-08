@@ -43,6 +43,7 @@ impl FakeDrivers {
             display: Box::new(self.clone()),
             capture: Box::new(self.clone()),
             snapshot: Box::new(self),
+            human: None,
         }
     }
 
@@ -62,7 +63,16 @@ impl InputDriver for FakeDrivers {
             return Err(DriverError::Rejected("échec simulé".into()));
         }
         self.push(Call::Inject { op: action.op.clone(), method });
-        Ok(Outcome { observed: action.args.get("value").cloned() })
+        Ok(Outcome { observed: action.args.get("value").cloned(), point: None })
+    }
+
+    fn capture_inverse(&self, action: &Action) -> DriverResult<Option<InverseOp>> {
+        // Simule la lecture de l'état réel : « before » si l'agent l'indique.
+        Ok(action.args.get("before").map(|before| InverseOp {
+            op: "set_value".into(),
+            target: action.target.clone(),
+            args: [("value".to_string(), before.clone())].into(),
+        }))
     }
 
     fn revert(&self, inverse: &InverseOp) -> DriverResult<Outcome> {
@@ -70,7 +80,7 @@ impl InputDriver for FakeDrivers {
             return Err(DriverError::Halted);
         }
         self.push(Call::Revert { op: inverse.op.clone() });
-        Ok(Outcome { observed: inverse.args.get("value").cloned() })
+        Ok(Outcome { observed: inverse.args.get("value").cloned(), point: None })
     }
 
     fn halt(&self) {
@@ -85,6 +95,10 @@ impl InputDriver for FakeDrivers {
 impl AccessibilityDriver for FakeDrivers {
     fn tree(&self, _window: u64, _max_depth: u32) -> DriverResult<AccessibleNode> {
         Ok(AccessibleNode { role: "window".into(), name: "Fenêtre factice".into(), value: None, bounds: None, children: vec![] })
+    }
+
+    fn windows(&self) -> DriverResult<Vec<WindowInfo>> {
+        Ok(vec![WindowInfo { window: 7, title: "Sans titre - Bloc-notes".into(), app: "notepad.exe".into(), pid: 1 }])
     }
 }
 

@@ -26,6 +26,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 async-stream = "0.3"
 
+[target.'cfg(windows)'.dependencies]
+stella-drivers-windows.workspace = true
+
 [build-dependencies]
 tonic-build = "0.12"
 protoc-bin-vendored = "3"

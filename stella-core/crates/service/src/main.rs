@@ -6,6 +6,7 @@
 //! Journaux structurés (JSON) sur la sortie standard. Arrêt propre sur Ctrl+C.
 
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use stella_drivers::fake::FakeDrivers;
 use stella_journal::Journal;
@@ -22,6 +23,8 @@ enum Listen {
 struct Args {
     data: PathBuf,
     listen: Listen,
+    /// Pilotes factices (tests) au lieu des pilotes du système.
+    fake: bool,
 }
 
 fn default_data_dir() -> PathBuf {
@@ -39,6 +42,7 @@ fn parse_args() -> Result<Args, String> {
     let mut listen = Listen::Pipe(stella_core::transport::DEFAULT_PIPE.to_string());
     #[cfg(not(windows))]
     let mut listen = Listen::Socket(default_data_dir().join("stella-core.sock"));
+    let mut fake = false;
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("valeur manquante après {arg}"));
@@ -53,6 +57,7 @@ fn parse_args() -> Result<Args, String> {
                 }
                 listen = Listen::Tcp(addr);
             }
+            "--fake-drivers" => fake = true,
             "--version" => {
                 println!("stella-core {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
@@ -60,7 +65,26 @@ fn parse_args() -> Result<Args, String> {
             other => return Err(format!("option inconnue : {other}")),
         }
     }
-    Ok(Args { data, listen })
+    Ok(Args { data, listen, fake })
+}
+
+#[cfg(windows)]
+fn platform_drivers(core: Arc<OnceLock<Arc<stella_core::Core>>>) -> Result<stella_drivers::Drivers, String> {
+    let on_emergency: Arc<dyn Fn(&'static str) + Send + Sync> = Arc::new(move |source| {
+        // Appelé depuis le fil des crochets : on rend la main tout de suite.
+        if let Some(core) = core.get().cloned() {
+            std::thread::spawn(move || {
+                core.emergency_stop(source);
+            });
+        }
+    });
+    stella_drivers_windows::windows_drivers(on_emergency).map_err(|e| format!("pilotes Windows : {e}"))
+}
+
+#[cfg(not(windows))]
+fn platform_drivers(_core: Arc<OnceLock<Arc<stella_core::Core>>>) -> Result<stella_drivers::Drivers, String> {
+    info!("pilotes macOS et Linux : phase 7 ; pilotes factices en attendant");
+    Ok(FakeDrivers::default().into_drivers())
 }
 
 async fn shutdown_signal() {
@@ -86,8 +110,11 @@ async fn run() -> Result<(), String> {
     let args = parse_args()?;
     std::fs::create_dir_all(&args.data).map_err(|e| format!("dossier de données {} : {e}", args.data.display()))?;
     let journal = Journal::open(&args.data.join("journal.db")).map_err(|e| e.to_string())?;
-    // Phase 0 : pilotes factices. Les pilotes Windows réels arrivent en phase 1.
-    let core = stella_core::Core::new(journal, FakeDrivers::default().into_drivers());
+    // Les crochets d'entrée déclenchent l'arrêt d'urgence : ils ont besoin du Core, créé après eux.
+    let core_slot: Arc<OnceLock<Arc<stella_core::Core>>> = Arc::new(OnceLock::new());
+    let drivers = if args.fake { FakeDrivers::default().into_drivers() } else { platform_drivers(core_slot.clone())? };
+    let core = stella_core::Core::new(journal, drivers);
+    let _ = core_slot.set(core.clone());
     let router = stella_core::router(core);
     info!(version = env!("CARGO_PKG_VERSION"), data = %args.data.display(), "stella-core démarre");
 

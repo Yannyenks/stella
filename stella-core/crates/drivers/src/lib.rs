@@ -30,6 +30,9 @@ pub type DriverResult<T> = Result<T, DriverError>;
 pub struct Outcome {
     /// État observé après l'action (valeur d'un champ, titre de fenêtre…), si le pilote le connaît.
     pub observed: Option<String>,
+    /// Point de l'écran où l'action a eu lieu (pour afficher le curseur fantôme).
+    #[serde(default)]
+    pub point: Option<(i32, i32)>,
 }
 
 /// Injection d'entrées : sémantique, événement ciblé ou bail de focus.
@@ -37,6 +40,12 @@ pub trait InputDriver: Send + Sync {
     fn inject(&self, action: &Action, method: InjectionMethod) -> DriverResult<Outcome>;
     /// Exécute une opération inverse (rembobinage).
     fn revert(&self, inverse: &InverseOp) -> DriverResult<Outcome>;
+    /// Lit l'état réel avant l'action et en déduit l'opération inverse exacte (par exemple la
+    /// valeur actuelle d'un champ avant `set_value`). `None` : le pilote ne sait pas la déduire,
+    /// l'inverse fourni par l'agent est conservé.
+    fn capture_inverse(&self, _action: &Action) -> DriverResult<Option<InverseOp>> {
+        Ok(None)
+    }
     /// Coupe immédiatement toute injection en cours ou à venir (arrêt d'urgence).
     fn halt(&self);
     /// Autorise de nouveau les injections après un arrêt d'urgence.
@@ -57,6 +66,8 @@ pub struct AccessibleNode {
 /// Lecture de l'arbre d'accessibilité (UIA, AX, AT-SPI).
 pub trait AccessibilityDriver: Send + Sync {
     fn tree(&self, window: u64, max_depth: u32) -> DriverResult<AccessibleNode>;
+    /// Fenêtres de premier niveau visibles (perception, lecture seule).
+    fn windows(&self) -> DriverResult<Vec<WindowInfo>>;
 }
 
 /// Description d'un écran.
@@ -101,6 +112,29 @@ pub trait SnapshotDriver: Send + Sync {
     fn discard(&self, clone: &str) -> DriverResult<()>;
 }
 
+/// Ce que la plateforme observe de l'humain (entrées réelles, hors injections).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HumanSnapshot {
+    /// Millisecondes depuis la dernière entrée réelle de souris ou de clavier.
+    pub idle_ms: u64,
+    pub focused_window: Option<u64>,
+    pub focused_app: Option<String>,
+}
+
+/// Source des gestes humains (crochets bas niveau sous Windows, CGEventTap, libinput…).
+pub trait HumanSource: Send + Sync {
+    fn snapshot(&self) -> HumanSnapshot;
+}
+
+/// Fenêtre de premier niveau visible.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowInfo {
+    pub window: u64,
+    pub title: String,
+    pub app: String,
+    pub pid: u32,
+}
+
 /// L'ensemble des pilotes d'une plateforme.
 pub struct Drivers {
     pub input: Box<dyn InputDriver>,
@@ -108,4 +142,6 @@ pub struct Drivers {
     pub display: Box<dyn DisplayDriver>,
     pub capture: Box<dyn CaptureDriver>,
     pub snapshot: Box<dyn SnapshotDriver>,
+    /// Absent avec les pilotes factices : l'état humain vient alors de ReportHuman.
+    pub human: Option<Box<dyn HumanSource>>,
 }

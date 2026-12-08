@@ -22,9 +22,10 @@ function loadClient(clientDir) {
  * @param {string} options.dataDir  dossier du journal
  * @param {string} options.logFile  journal du service
  * @param {string} [options.address] tube nommé ou socket (par défaut celui du système)
+ * @param {string[]} [options.extraArgs] options supplémentaires (« --fake-drivers » pour les tests)
  * @param {(event: object) => void} [options.onEvent] événements de supervision
  */
-function createCoreSupervisor({ binary, clientDir, dataDir, logFile, address, onEvent = () => {} }) {
+function createCoreSupervisor({ binary, clientDir, dataDir, logFile, address, extraArgs = [], onEvent = () => {} }) {
   const { createCoreClient, DEFAULT_ADDRESS } = loadClient(clientDir);
   const where = address || DEFAULT_ADDRESS || path.join(dataDir, 'stella-core.sock');
   const client = createCoreClient({ address: where, timeoutMs: 2000 });
@@ -38,7 +39,7 @@ function createCoreSupervisor({ binary, clientDir, dataDir, logFile, address, on
     fs.mkdirSync(dataDir, { recursive: true });
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     const out = fs.openSync(logFile, 'a');
-    const args = ['--data', dataDir, ...(process.platform === 'win32' ? ['--pipe', where] : ['--socket', where])];
+    const args = ['--data', dataDir, ...(process.platform === 'win32' ? ['--pipe', where] : ['--socket', where]), ...extraArgs];
     const proc = spawn(binary, args, { stdio: ['ignore', out, out], windowsHide: true });
     fs.closeSync(out);
     proc.startedAt = Date.now();

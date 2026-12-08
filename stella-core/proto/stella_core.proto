@@ -97,6 +97,25 @@ service Journal {
   rpc Rewind(RewindRequest) returns (RewindReply);
 }
 
+// ── Bureau (perception, lecture seule : ne passe pas par l'arbitre) ──────
+message WindowList {
+  string windows_json = 1;  // [{ window, title, app, pid }]
+}
+
+message TreeRequest {
+  uint64 window = 1;
+  uint32 max_depth = 2;
+}
+
+message TreeReply {
+  string tree_json = 1;     // nœud compact { role, name, value, bounds, children }
+}
+
+service Desktop {
+  rpc Windows(Empty) returns (WindowList);
+  rpc Tree(TreeRequest) returns (TreeReply);
+}
+
 // ── Santé ────────────────────────────────────────────────────────────────
 message HealthReply {
   string status = 1;

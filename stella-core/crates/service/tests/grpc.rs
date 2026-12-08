@@ -138,6 +138,18 @@ async fn evenements_diffuses_et_rembobinage() {
 }
 
 #[tokio::test]
+async fn l_inverse_vient_de_l_etat_reel_pas_de_l_agent() {
+    let (channel, _) = start().await;
+    let mut arbiter = ArbiterClient::new(channel.clone());
+    let mut act: serde_json::Value = serde_json::from_str(&action("set_value", "virt-1", "NOTEPAD.EXE")).unwrap();
+    act["args"]["before"] = "texte de l'utilisateur".into();
+    submit(&mut arbiter, act.to_string()).await;
+    let list = JournalClient::new(channel).list(pb::ListRequest { agent: String::new(), limit: 1 }).await.unwrap().into_inner();
+    let entry: serde_json::Value = serde_json::from_str(&list.entry_json[0]).unwrap();
+    assert_eq!(entry["inverse"]["args"]["value"], "texte de l'utilisateur");
+}
+
+#[tokio::test]
 async fn action_mal_formee_refusee_proprement() {
     let (channel, _) = start().await;
     let err = ArbiterClient::new(channel).submit(pb::SubmitRequest { action_json: "{ pas du json".into() }).await.unwrap_err();

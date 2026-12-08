@@ -1,0 +1,38 @@
+//! Pilotes Windows de Stella Constellation.
+//!
+//! - [`uia`] : action sémantique et lecture par UI Automation (aucun focus, aucun curseur) ;
+//! - [`input`] : événements ciblés (PostMessage vers une fenêtre) et bail de focus (SendInput,
+//!   300 ms au plus, curseur et fenêtre au premier plan restaurés) ;
+//! - [`human`] : crochets bas niveau qui suivent les gestes réels de l'utilisateur (les entrées
+//!   injectées, par Stella ou un autre programme, sont ignorées), l'arrêt d'urgence au clavier
+//!   (Ctrl+Alt+Échap) et la souris secouée.
+
+#[cfg(windows)]
+pub mod human;
+#[cfg(windows)]
+pub mod input;
+#[cfg(windows)]
+pub mod uia;
+#[cfg(windows)]
+mod util;
+
+#[cfg(windows)]
+pub use human::HumanMonitor;
+
+/// Construit l'ensemble des pilotes Windows. `on_emergency` reçoit la source de l'arrêt
+/// (« keyboard » ou « mouse_shake ») depuis le fil des crochets : il doit rendre la main vite.
+#[cfg(windows)]
+pub fn windows_drivers(on_emergency: std::sync::Arc<dyn Fn(&'static str) + Send + Sync>) -> std::io::Result<stella_drivers::Drivers> {
+    let monitor = HumanMonitor::start(on_emergency)?;
+    let input = input::WindowsInput::new(monitor.clone());
+    let fake = stella_drivers::fake::FakeDrivers::default();
+    Ok(stella_drivers::Drivers {
+        input: Box::new(input),
+        accessibility: Box::new(uia::WindowsAccessibility),
+        // Écrans invisibles, capture et instantanés : phases 2 et 5.
+        display: Box::new(fake.clone()),
+        capture: Box::new(fake.clone()),
+        snapshot: Box::new(fake),
+        human: Some(Box::new(monitor)),
+    })
+}

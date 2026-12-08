@@ -14,7 +14,8 @@ const clientDir = path.join(__dirname, '..', '..', 'stella-core', 'clients', 'no
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stella-core-test-'));
 const address = process.platform === 'win32' ? `\\\\.\\pipe\\stella-core-test-${process.pid}` : path.join(dataDir, 'core.sock');
 const events = [];
-const supervisor = createCoreSupervisor({ binary, clientDir, dataDir, logFile: path.join(dataDir, 'core.log'), address, onEvent: (e) => events.push(e) });
+// Pilotes factices : critères de la phase 0, déterministes (les pilotes réels ont leur propre test).
+const supervisor = createCoreSupervisor({ binary, clientDir, dataDir, logFile: path.join(dataDir, 'core.log'), address, extraArgs: ['--fake-drivers'], onEvent: (e) => events.push(e) });
 const { client } = supervisor;
 
 const action = (op, screen = 'virt-1') => ({

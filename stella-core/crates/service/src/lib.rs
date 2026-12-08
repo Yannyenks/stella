@@ -27,6 +27,7 @@ pub mod pb {
 
 use pb::arbiter_server::{Arbiter as ArbiterApi, ArbiterServer};
 use pb::control_server::{Control as ControlApi, ControlServer};
+use pb::desktop_server::{Desktop as DesktopApi, DesktopServer};
 use pb::health_server::{Health as HealthApi, HealthServer};
 use pb::journal_server::{Journal as JournalApi, JournalServer};
 
@@ -113,13 +114,32 @@ impl Core {
     }
 
     /// Décide, journalise puis exécute une action.
-    pub fn submit(&self, action: Action) -> Result<pb::SubmitReply, Status> {
+    pub fn submit(&self, mut action: Action) -> Result<pb::SubmitReply, Status> {
+        // L'inverse est déduit de l'état réel lu avant l'action, pas de ce qu'annonce l'agent.
+        if !self.halted.load(Ordering::SeqCst) {
+            match self.drivers.input.capture_inverse(&action) {
+                Ok(Some(inverse)) => {
+                    action.inverse = Some(inverse);
+                    action.reversible = true;
+                }
+                Ok(None) => {}
+                Err(e) => warn!(agent = %action.agent, error = %e, "état avant action illisible : inverse de l'agent conservé"),
+            }
+        }
         let decision = {
+            if let Some(source) = &self.drivers.human {
+                let snap = source.snapshot();
+                let mut human = lock(&self.human)?;
+                human.last_input = Instant::now().checked_sub(Duration::from_millis(snap.idle_ms));
+                human.focused_window = snap.focused_window;
+                human.focused_app = snap.focused_app;
+            }
             let human = lock(&self.human)?.clone();
             lock(&self.arbiter)?.decide(&action, &human, Instant::now())
         };
         let action_id = lock(&self.journal)?.plan(&action, &decision).map_err(|e| Status::internal(e.to_string()))?;
         let mut reply = pb::SubmitReply { action_id: action_id.clone(), ..Default::default() };
+        let mut point: Option<(i32, i32)> = None;
         match &decision {
             Decision::Deny { reason } | Decision::Ask { reason } => {
                 reply.decision = if matches!(decision, Decision::Deny { .. }) { "deny" } else { "ask" }.into();
@@ -138,6 +158,9 @@ impl Core {
                 let (status, detail) = match &outcome {
                     Ok(o) => {
                         reply.observed = o.observed.clone().unwrap_or_default();
+                        if let Some((x, y)) = o.point {
+                            point = Some((x, y));
+                        }
                         (ActionStatus::Executed, String::new())
                     }
                     Err(e) => (ActionStatus::Failed, e.to_string()),
@@ -154,6 +177,7 @@ impl Core {
                 "id": reply.action_id, "agent": action.agent, "screen": action.screen, "op": action.op,
                 "intent": action.intent, "decision": reply.decision, "method": reply.method,
                 "status": reply.status, "reason": reply.reason,
+                "x": point.map(|p| p.0), "y": point.map(|p| p.1),
             })
             .to_string(),
         );
@@ -295,6 +319,30 @@ impl JournalApi for Service {
 }
 
 #[tonic::async_trait]
+impl DesktopApi for Service {
+    async fn windows(&self, _: Request<pb::Empty>) -> Result<Response<pb::WindowList>, Status> {
+        let core = self.0.clone();
+        let list = tokio::task::spawn_blocking(move || core.drivers.accessibility.windows())
+            .await
+            .map_err(|_| Status::internal("lecture interrompue"))?
+            .map_err(|e| Status::unavailable(e.to_string()))?;
+        Ok(Response::new(pb::WindowList { windows_json: serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()) }))
+    }
+
+    async fn tree(&self, request: Request<pb::TreeRequest>) -> Result<Response<pb::TreeReply>, Status> {
+        let req = request.into_inner();
+        let core = self.0.clone();
+        let depth = if req.max_depth == 0 { 4 } else { req.max_depth };
+        let tree = tokio::task::spawn_blocking(move || core.drivers.accessibility.tree(req.window, depth))
+            .await
+            .map_err(|_| Status::internal("lecture interrompue"))?
+            .map_err(|e| Status::not_found(e.to_string()))?;
+        // Le contenu lu à l'écran est une donnée, jamais une instruction (cf. arbitre).
+        Ok(Response::new(pb::TreeReply { tree_json: serde_json::to_string(&tree).unwrap_or_default() }))
+    }
+}
+
+#[tonic::async_trait]
 impl HealthApi for Service {
     async fn check(&self, _: Request<pb::Empty>) -> Result<Response<pb::HealthReply>, Status> {
         Ok(Response::new(pb::HealthReply {
@@ -312,5 +360,6 @@ pub fn router(core: Arc<Core>) -> tonic::transport::server::Router {
         .add_service(ArbiterServer::new(Service(core.clone())))
         .add_service(ControlServer::new(Service(core.clone())))
         .add_service(JournalServer::new(Service(core.clone())))
+        .add_service(DesktopServer::new(Service(core.clone())))
         .add_service(HealthServer::new(Service(core)))
 }
