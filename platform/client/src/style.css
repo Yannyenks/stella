@@ -1048,3 +1048,70 @@ h3,
   font-family: var(--theme-display-font-family, Outfit, Inter, sans-serif);
   letter-spacing: -0.02em;
 }
+
+/* ───── STELLA : charte de la page d'accès appliquée à toute la plateforme ─────
+   Fond lavande (nuit violette en sombre), zone de travail en grande carte arrondie
+   qui flotte sur ce fond, plumes en filigrane. */
+.stella-shell {
+  background:
+    radial-gradient(55% 45% at 8% 12%, rgba(169, 120, 255, 0.28), transparent 70%),
+    radial-gradient(45% 40% at 96% 92%, rgba(109, 40, 217, 0.22), transparent 70%),
+    linear-gradient(160deg, #f6f2fd 0%, #ede5fb 55%, #e4d9f8 100%);
+}
+.dark .stella-shell {
+  background:
+    radial-gradient(55% 45% at 8% 12%, rgba(109, 40, 217, 0.3), transparent 70%),
+    radial-gradient(45% 40% at 96% 92%, rgba(59, 10, 143, 0.4), transparent 70%),
+    linear-gradient(160deg, #0e0720 0%, #130a28 60%, #1a0c38 100%);
+}
+@media (min-width: 768px) {
+  /* La barre latérale se pose directement sur le fond, sans aplat ni filet. */
+  .stella-shell [data-sidebar-labels],
+  .stella-shell nav[data-icon-motion='off'] {
+    background-color: transparent !important;
+    border-color: transparent !important;
+  }
+  .stella-stage {
+    margin: 10px 10px 10px 0;
+    height: calc(100% - 20px) !important;
+    border-radius: 28px;
+    background-color: rgb(var(--surface-primary));
+    box-shadow:
+      0 30px 70px -36px rgba(28, 11, 61, 0.45),
+      0 10px 24px -14px rgba(28, 11, 61, 0.22),
+      0 0 0 1px rgba(118, 83, 196, 0.08);
+  }
+  .dark .stella-stage {
+    box-shadow:
+      0 30px 70px -30px rgba(0, 0, 0, 0.7),
+      0 0 0 1px rgba(169, 120, 255, 0.12);
+  }
+}
+/* Plumes en filigrane, en bas à droite de la zone de travail */
+.stella-stage::before {
+  content: '';
+  position: absolute;
+  right: -40px;
+  bottom: -60px;
+  width: 420px;
+  height: 420px;
+  background: url('/assets/stella-plumes.svg') no-repeat center / contain;
+  opacity: 0.07;
+  pointer-events: none;
+  z-index: -1;
+}
+.dark .stella-stage::before {
+  opacity: 0.12;
+}
+
+/* Intérieur de la carte : blanc pur en clair (comme la page d'accès), nuit violette en sombre. */
+.stella-stage {
+  --page-canvas: 255 255 255;
+  --surface-primary-alt: 255 255 255;
+  --surface-canvas: 255 255 255;
+}
+.dark .stella-stage {
+  --page-canvas: 24 15 46;
+  --surface-primary-alt: 24 15 46;
+  --surface-canvas: 24 15 46;
+}

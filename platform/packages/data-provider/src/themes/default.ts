@@ -57,8 +57,8 @@ export const defaultTheme: IThemeRGB = {
   'rgb-surface-media-overlay': '0 0 0', // #000 (black, over the user's media in both modes)
   'rgb-text-on-media': '255 255 255', // #fff (white)
   'rgb-surface-media-chip': '255 255 255', // #fff (white), carried at 0.75 alpha
-  'rgb-surface-submit': '118 83 196', // #7653c4 (green-700)
-  'rgb-surface-submit-hover': '106 75 184', // #6a4bb8 (green-800)
+  'rgb-surface-submit': '59 10 143', // #3b0a8f (violet profond, charte d’accès)
+  'rgb-surface-submit-hover': '42 7 114', // #2a0772
   'rgb-surface-destructive': '185 28 28', // #b91c1c (red-700)
   'rgb-surface-destructive-hover': '153 27 27', // #991b1b (red-800)
   'rgb-surface-chat': '255 255 255', // #fff (white)

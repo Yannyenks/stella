@@ -155,8 +155,8 @@ html {
   --text-on-media: var(--white);
   --surface-media-chip: var(--white);
   --surface-media-chip-alpha: 0.75;
-  --surface-submit: 118 83 196;
-  --surface-submit-hover: 106 75 184;
+  --surface-submit: 59 10 143;
+  --surface-submit-hover: 42 7 114;
   --surface-destructive: var(--red-700);
   --surface-destructive-hover: var(--red-800);
   --surface-chat: var(--white);
@@ -262,11 +262,11 @@ html {
   --surface-fixed: var(--white);
   --surface-fixed-hover: var(--gray-100);
   --text-fixed: var(--gray-800);
-  --theme-control-radius: 0.75rem;
+  --theme-control-radius: 9999px;
   --theme-round-control-radius: 9999px;
-  --theme-surface-radius: 1rem;
-  --theme-large-surface-radius: 1.5rem;
-  --theme-menu-radius: 0.7rem;
+  --theme-surface-radius: 1.5rem;
+  --theme-large-surface-radius: 2rem;
+  --theme-menu-radius: 1rem;
   --theme-popover-radius: var(--theme-radius-2xl, 1rem);
   --theme-menu-panel-radius: var(--theme-radius-xl, 0.75rem);
   --theme-compact-panel-radius: var(--theme-radius-lg, 0.5rem);
@@ -365,20 +365,16 @@ html {
   --theme-mono-font-family:
     'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, 'Cascadia Mono', 'Liberation Mono',
     Consolas, monospace;
-  --theme-elevation-surface: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --theme-elevation-surface: 0 18px 40px -18px rgb(28 11 61 / 0.32), 0 6px 14px -8px rgb(28 11 61 / 0.16);
   --theme-elevation-drag: 0 10px 25px rgb(0 0 0 / 0.1);
   --theme-shadow-2xs: 0 1px rgb(0 0 0 / 0.05);
   --theme-shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
   --theme-shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
   --theme-shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
-  --theme-shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --theme-shadow-lg: 0 18px 40px -18px rgb(28 11 61 / 0.32), 0 6px 14px -8px rgb(28 11 61 / 0.16);
   --theme-shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
   --theme-shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
-  --theme-menu-shadow: var(
-    --theme-shadow-lg,
-    0 10px 15px -3px rgb(0 0 0 / 0.1),
-    0 4px 6px -4px rgb(0 0 0 / 0.1)
-  );
+  --theme-menu-shadow: var(--theme-shadow-lg, 0 18px 40px -18px rgb(28 11 61 / 0.32), 0 6px 14px -8px rgb(28 11 61 / 0.16));
   --theme-tooltip-shadow: 0 2px 4px 0 rgb(0 0 0 / 0.25);
   --theme-motion-fast: 150ms;
   --theme-motion-normal: 200ms;
@@ -470,8 +466,8 @@ html {
   --text-on-media: var(--white);
   --surface-media-chip: 0 0 0;
   --surface-media-chip-alpha: 0.65;
-  --surface-submit: 109 40 217;
-  --surface-submit-hover: 91 31 196;
+  --surface-submit: 124 58 237;
+  --surface-submit-hover: 109 40 217;
   --surface-destructive: var(--red-800);
   --surface-destructive-hover: var(--red-900);
   --surface-chat: var(--gray-700);

@@ -115,7 +115,8 @@ export function normalizeLocale(locale?: string | null): SupportedLocale {
 export function detectInitialLanguage() {
   const cookieLang = readCookie('lang');
   const storedLang = readStoredLanguage();
-  return normalizeLocale(cookieLang || storedLang || getNavigatorLanguage());
+  // STELLA : français par défaut, sauf choix explicite de l'utilisateur.
+  return normalizeLocale(cookieLang || storedLang || 'fr-FR');
 }
 
 export async function ensureLocale(locale?: string | null): Promise<SupportedLocale> {

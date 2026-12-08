@@ -9,6 +9,8 @@ import LegalConsent from './LegalConsent';
 import { Banner } from '../Banners';
 import Footer from './Footer';
 import { cn } from '~/utils';
+import AuthArt from './AuthArt';
+import './auth.css';
 
 function AuthLayout({
   children,
@@ -88,39 +90,50 @@ function AuthLayout({
   };
 
   return (
-    <div className="bg-surface-primary relative flex min-h-screen flex-col">
-      <Banner />
-      <BlinkAnimation active={isFetching}>
-        <div className="mt-6 h-10 w-full bg-cover">
-          <img
-            src="assets/logo.svg"
-            className="h-full w-full object-contain"
-            alt={localize('com_ui_logo', { 0: startupConfig?.appTitle ?? 'STELLA' })}
-          />
-        </div>
-      </BlinkAnimation>
-      <DisplayError />
-      <div className="absolute inset-s-0 bottom-0 md:m-4">
-        <ThemeSelector />
+    <div className="stella-auth">
+      <div className="stella-auth-decor" aria-hidden="true">
+        <span />
+        <span />
+        <span />
       </div>
-
-      <main className="flex grow items-center justify-center">
-        <div
-          className={cn(
-            'bg-surface-primary overflow-hidden px-6 py-4 sm:rounded-lg',
-            isTwoFactorSetup ? 'w-11/12 max-w-lg' : 'w-authPageWidth sm:max-w-md',
-          )}
-        >
-          {!hasStartupConfigError && !isFetching && header && (
-            <h1 className="text-text-primary mb-4 text-center text-3xl font-semibold select-none">
-              {header}
-            </h1>
-          )}
-          {children}
-          {showsSocialLogin && (
-            <SocialLoginRender startupConfig={startupConfig} showPasskey={isLogin} />
-          )}
-          {statesConsentBelowProviders && <LegalConsent startupConfig={startupConfig} />}
+      <Banner />
+      <main className="stella-auth-main">
+        <div className="stella-auth-card">
+          <section className="stella-auth-form">
+            <div
+              className={cn(
+                'stella-auth-form-inner',
+                isTwoFactorSetup && 'max-w-lg',
+              )}
+            >
+              <BlinkAnimation active={isFetching}>
+                <div className="stella-auth-brand">
+                  <img
+                    src="assets/logo.svg"
+                    alt={localize('com_ui_logo', { 0: startupConfig?.appTitle ?? 'STELLA' })}
+                  />
+                  <span>STELLA</span>
+                </div>
+              </BlinkAnimation>
+              {!hasStartupConfigError && !isFetching && header && (
+                <h1 className="stella-auth-title select-none">{header}</h1>
+              )}
+              <DisplayError />
+              {children}
+              {showsSocialLogin && (
+                <div className="stella-auth-social">
+                  <SocialLoginRender startupConfig={startupConfig} showPasskey={isLogin} />
+                </div>
+              )}
+              {statesConsentBelowProviders && <LegalConsent startupConfig={startupConfig} />}
+            </div>
+          </section>
+          <div className="stella-auth-art-panel">
+            <AuthArt />
+            <div className="stella-auth-theme">
+              <ThemeSelector />
+            </div>
+          </div>
         </div>
       </main>
       {!statesConsent && <Footer startupConfig={startupConfig} />}

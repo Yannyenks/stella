@@ -57,8 +57,8 @@ export const darkTheme: IThemeRGB = {
   'rgb-surface-media-overlay': '0 0 0', // #000 (black, over the user's media in both modes)
   'rgb-text-on-media': '255 255 255', // #fff (white)
   'rgb-surface-media-chip': '0 0 0', // #000 (black), carried at 0.65 alpha
-  'rgb-surface-submit': '109 40 217', // #6d28d9 (green-700)
-  'rgb-surface-submit-hover': '91 31 196', // #5b1fc4 (green-800)
+  'rgb-surface-submit': '124 58 237', // #7c3aed
+  'rgb-surface-submit-hover': '109 40 217', // #6d28d9
   'rgb-surface-destructive': '153 27 27', // #991b1b (red-800)
   'rgb-surface-destructive-hover': '127 29 29', // #7f1d1d (red-900)
   'rgb-surface-chat': '42 26 77', // #2a1a4d (gray-700)

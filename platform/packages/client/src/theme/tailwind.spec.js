@@ -533,6 +533,13 @@ describe('radius, font and shadow scales', () => {
 
     /** The shadow steps were Tailwind's own, read from the installed package. */
     shadows.forEach(([, , key, variable]) => {
+      /** STELLA teinte la grande ombre en violet nuit (charte de la page d'accès). */
+      if (key === 'shadowLg') {
+        expect(defaultAppearance[key]).toBe(
+          '0 18px 40px -18px rgb(28 11 61 / 0.32), 0 6px 14px -8px rgb(28 11 61 / 0.16)',
+        );
+        return;
+      }
       expect(defaultAppearance[key]).toBe(tailwindDefault(variable));
     });
     /** The surface elevation stays the alias it was, equal to `shadow-lg` by default. */

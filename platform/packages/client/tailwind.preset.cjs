@@ -190,22 +190,22 @@ module.exports = {
        * compiles, so a consumer's corners are the app's and follow the same theme.
        */
       borderRadius: {
-        'theme-control': 'var(--theme-control-radius, 0.75rem)',
+        'theme-control': 'var(--theme-control-radius, 9999px)',
         'theme-control-round': 'var(--theme-round-control-radius, 9999px)',
-        'theme-surface': 'var(--theme-surface-radius, 1rem)',
+        'theme-surface': 'var(--theme-surface-radius, 1.5rem)',
         'theme-popover': 'var(--theme-popover-radius, 1rem)',
         'theme-menu-panel': 'var(--theme-menu-panel-radius, 0.75rem)',
         'theme-compact-panel': 'var(--theme-compact-panel-radius, 0.5rem)',
         'theme-composer-action': 'var(--theme-composer-action-radius, 9999px)',
         'theme-auth-control': 'var(--theme-auth-control-radius, 1rem)',
         'theme-auth-action': 'var(--theme-auth-action-radius, 0.5rem)',
-        'theme-surface-lg': 'var(--theme-large-surface-radius, 1.5rem)',
+        'theme-surface-lg': 'var(--theme-large-surface-radius, 2rem)',
         'theme-tab': 'var(--theme-tab-radius, 0.185rem)',
         'theme-checkbox': 'var(--theme-checkbox-radius, calc(0.5rem - 4px))',
       },
       boxShadow: {
         'theme-surface':
-          'var(--theme-elevation-surface, 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1))',
+          'var(--theme-elevation-surface, 0 18px 40px -18px rgb(28 11 61 / 0.32), 0 6px 14px -8px rgb(28 11 61 / 0.16))',
       },
       /** The width and offset of the keyboard focus outline, the `focusRingWidth` and `focusRingOffset` roles. */
       outlineWidth: {

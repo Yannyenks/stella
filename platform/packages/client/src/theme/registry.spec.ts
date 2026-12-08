@@ -1410,7 +1410,7 @@ describe('theme registry', () => {
   });
 
   describe('appearance defaults that differ per mode', () => {
-    const lightMenu = '0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)';
+    const lightMenu = '0 18px 40px -18px rgb(28 11 61 / 0.32), 0 6px 14px -8px rgb(28 11 61 / 0.16)';
     const darkMenu = '0 10px 15px -3px rgb(0 0 0 / 0.25), 0 4px 6px -4px rgb(0 0 0 / 0.1)';
     const lightTooltip = '0 2px 4px 0 rgb(0 0 0 / 0.25)';
     const darkTooltip = '0 1px 2px 0 rgb(0 0 0 / 0.35)';
@@ -1479,7 +1479,7 @@ describe('theme registry', () => {
 
   it('keeps the menu, tooltip and tab corners on their old literals unless a theme names its own', () => {
     expect(defaultAppearance).toMatchObject({
-      menuRadius: '0.7rem',
+      menuRadius: '1rem',
       tooltipRadius: '0.275rem',
       tabRadius: '0.185rem',
     });

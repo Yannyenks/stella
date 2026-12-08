@@ -627,11 +627,11 @@ html:not(.high-contrast) .markdown :is(th, td):last-child {
   font-weight: 600;
 }
 .markdown th:first-child {
-  border-start-start-radius: var(--theme-control-radius, 0.75rem);
+  border-start-start-radius: var(--theme-control-radius, 9999px);
 }
 .markdown th:last-child {
   border-inline-end-width: 1px;
-  border-start-end-radius: var(--theme-control-radius, 0.75rem);
+  border-start-end-radius: var(--theme-control-radius, 9999px);
 }
 .markdown td {
   border-bottom-width: 1px;
@@ -644,10 +644,10 @@ html:not(.high-contrast) .markdown :is(th, td):last-child {
   border-color: rgb(var(--border-medium));
 }
 .markdown tbody tr:last-child td:first-child {
-  border-end-start-radius: var(--theme-control-radius, 0.75rem);
+  border-end-start-radius: var(--theme-control-radius, 9999px);
 }
 .markdown tbody tr:last-child td:last-child {
-  border-end-end-radius: var(--theme-control-radius, 0.75rem);
+  border-end-end-radius: var(--theme-control-radius, 9999px);
 }
 .markdown a {
   text-decoration-line: underline;
