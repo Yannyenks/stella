@@ -1,0 +1,5 @@
+# Machine de développement Windows (chaîne GNU) : l'éditeur de liens autonome de Rust,
+# insensible aux espaces dans les chemins (« C:\Users\Lenovo 24 »).
+# GCC (WinLibs) ne sert qu'à compiler SQLite : variables CC / AR fournies par l'environnement.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]

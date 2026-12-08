@@ -123,6 +123,18 @@ step('bases de données et Node.js', () => {
   }
 });
 
+step('stella-core (arbitre, journal, pilotes)', () => {
+  const exe = win ? 'stella-core.exe' : 'stella-core';
+  const candidates = [process.env.STELLA_CORE_BIN, path.join(root, 'stella-core', 'target', 'release', exe), path.join('C:', 'stella-build', 'target', 'release', exe)].filter(Boolean);
+  const binary = candidates.find((c) => fs.existsSync(c));
+  if (!binary) throw new Error('stella-core introuvable : lancer « cargo build --release » dans stella-core');
+  const out = path.join(stage, 'stella-core');
+  fs.mkdirSync(out, { recursive: true });
+  fs.copyFileSync(binary, path.join(out, exe));
+  copy(path.join(root, 'stella-core', 'proto'), path.join(out, 'proto'));
+  copy(path.join(root, 'stella-core', 'clients', 'node'), path.join(out, 'clients', 'node'));
+});
+
 step('outils de Stella (fichiers, terminal, navigateur, missions, documents)', () => {
   copy(path.join(root, '.runtime', 'mcp'), path.join(stage, 'runtime', 'mcp'), { excludeFiles: ['*.map', '*.md'] });
   copy(path.join(root, 'mission-engine'), path.join(stage, 'mission-engine'), { excludeDirs: ['test'] });

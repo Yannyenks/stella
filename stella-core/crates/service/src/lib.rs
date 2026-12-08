@@ -1,0 +1,316 @@
+//! Stella Core : l'arbitre, le journal et les pilotes réunis derrière une interface gRPC locale.
+//!
+//! Chemin d'une action : JSON reçu → arbitre (décision) → journal (action + inverse, AVANT
+//! exécution) → pilote (méthode choisie par l'arbitre) → journal (statut) → événement diffusé.
+//! L'arrêt d'urgence coupe les pilotes et l'arbitre en une seule étape, sans attendre une action
+//! en cours.
+
+pub mod transport;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use stella_arbiter::{Arbiter, HumanState};
+use stella_drivers::Drivers;
+use stella_journal::{now_ms, Journal};
+use stella_types::{Action, ActionStatus, Decision, InjectionMethod, Policy};
+use tokio::sync::broadcast;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{Stream, StreamExt};
+use tonic::{Request, Response, Status};
+use tracing::{info, warn};
+
+pub mod pb {
+    tonic::include_proto!("stella.core.v1");
+}
+
+use pb::arbiter_server::{Arbiter as ArbiterApi, ArbiterServer};
+use pb::control_server::{Control as ControlApi, ControlServer};
+use pb::health_server::{Health as HealthApi, HealthServer};
+use pb::journal_server::{Journal as JournalApi, JournalServer};
+
+/// État partagé du service.
+pub struct Core {
+    arbiter: Mutex<Arbiter>,
+    journal: Mutex<Journal>,
+    drivers: Drivers,
+    human: Mutex<HumanState>,
+    halted: AtomicBool,
+    changed_at_ms: Mutex<(i64, f64)>,
+    events: broadcast::Sender<pb::Event>,
+    started: Instant,
+}
+
+fn lock<'a, T>(m: &'a Mutex<T>) -> Result<std::sync::MutexGuard<'a, T>, Status> {
+    m.lock().map_err(|_| Status::internal("état interne indisponible"))
+}
+
+fn method_name(m: InjectionMethod) -> &'static str {
+    match m {
+        InjectionMethod::Semantic => "semantic",
+        InjectionMethod::Targeted => "targeted",
+        InjectionMethod::FocusLease => "focus_lease",
+    }
+}
+
+impl Core {
+    pub fn new(journal: Journal, drivers: Drivers) -> Arc<Self> {
+        let (events, _) = broadcast::channel(512);
+        Arc::new(Self {
+            arbiter: Mutex::new(Arbiter::default()),
+            journal: Mutex::new(journal),
+            drivers,
+            human: Mutex::new(HumanState::default()),
+            halted: AtomicBool::new(false),
+            changed_at_ms: Mutex::new((now_ms(), 0.0)),
+            events,
+            started: Instant::now(),
+        })
+    }
+
+    fn emit(&self, kind: &str, json: String) {
+        // Aucun abonné : rien à faire. Le journal reste la source de vérité.
+        let _ = self.events.send(pb::Event { kind: kind.into(), at_ms: now_ms(), json });
+    }
+
+    /// Arrêt d'urgence : pilotes coupés d'abord (effet immédiat), puis arbitre.
+    pub fn emergency_stop(&self, source: &str) -> pb::ControlState {
+        let started = Instant::now();
+        self.halted.store(true, Ordering::SeqCst);
+        self.drivers.input.halt();
+        if let Ok(mut arbiter) = self.arbiter.lock() {
+            arbiter.set_emergency_stop(true);
+        }
+        let latency = started.elapsed().as_secs_f64() * 1000.0;
+        let at = now_ms();
+        if let Ok(mut changed) = self.changed_at_ms.lock() {
+            *changed = (at, latency);
+        }
+        warn!(source, latency_ms = latency, "arrêt d'urgence");
+        self.emit("emergency_stop", serde_json::json!({ "source": source, "latency_ms": latency }).to_string());
+        pb::ControlState { emergency_stop: true, changed_at_ms: at, latency_ms: latency }
+    }
+
+    pub fn resume(&self) -> pb::ControlState {
+        if let Ok(mut arbiter) = self.arbiter.lock() {
+            arbiter.set_emergency_stop(false);
+        }
+        self.drivers.input.resume();
+        self.halted.store(false, Ordering::SeqCst);
+        let at = now_ms();
+        if let Ok(mut changed) = self.changed_at_ms.lock() {
+            *changed = (at, 0.0);
+        }
+        info!("reprise des agents");
+        self.emit("resume", "{}".into());
+        pb::ControlState { emergency_stop: false, changed_at_ms: at, latency_ms: 0.0 }
+    }
+
+    pub fn state(&self) -> pb::ControlState {
+        let (at, latency) = self.changed_at_ms.lock().map(|c| *c).unwrap_or((0, 0.0));
+        pb::ControlState { emergency_stop: self.halted.load(Ordering::SeqCst), changed_at_ms: at, latency_ms: latency }
+    }
+
+    /// Décide, journalise puis exécute une action.
+    pub fn submit(&self, action: Action) -> Result<pb::SubmitReply, Status> {
+        let decision = {
+            let human = lock(&self.human)?.clone();
+            lock(&self.arbiter)?.decide(&action, &human, Instant::now())
+        };
+        let action_id = lock(&self.journal)?.plan(&action, &decision).map_err(|e| Status::internal(e.to_string()))?;
+        let mut reply = pb::SubmitReply { action_id: action_id.clone(), ..Default::default() };
+        match &decision {
+            Decision::Deny { reason } | Decision::Ask { reason } => {
+                reply.decision = if matches!(decision, Decision::Deny { .. }) { "deny" } else { "ask" }.into();
+                reply.reason = reason.clone();
+                reply.status = "refused".into();
+            }
+            Decision::Allow { method } => {
+                reply.decision = "allow".into();
+                reply.method = method_name(*method).into();
+                // Arrêt d'urgence survenu entre la décision et l'exécution : on n'injecte pas.
+                let outcome = if self.halted.load(Ordering::SeqCst) {
+                    Err(stella_drivers::DriverError::Halted)
+                } else {
+                    self.drivers.input.inject(&action, *method)
+                };
+                let (status, detail) = match &outcome {
+                    Ok(o) => {
+                        reply.observed = o.observed.clone().unwrap_or_default();
+                        (ActionStatus::Executed, String::new())
+                    }
+                    Err(e) => (ActionStatus::Failed, e.to_string()),
+                };
+                lock(&self.journal)?.record(&action_id, status, &detail).map_err(|e| Status::internal(e.to_string()))?;
+                reply.status = status.as_str().into();
+                reply.reason = detail;
+            }
+        }
+        info!(agent = %action.agent, op = %action.op, decision = %reply.decision, status = %reply.status, "action");
+        self.emit(
+            "action",
+            serde_json::json!({
+                "id": reply.action_id, "agent": action.agent, "screen": action.screen, "op": action.op,
+                "intent": action.intent, "decision": reply.decision, "method": reply.method,
+                "status": reply.status, "reason": reply.reason,
+            })
+            .to_string(),
+        );
+        Ok(reply)
+    }
+}
+
+pub struct Service(pub Arc<Core>);
+
+type EventStream = std::pin::Pin<Box<dyn Stream<Item = Result<pb::Event, Status>> + Send>>;
+
+fn policies_reply(arbiter: &Arbiter) -> pb::PolicyList {
+    pb::PolicyList { policy_json: arbiter.policies().iter().filter_map(|p| serde_json::to_string(p).ok()).collect() }
+}
+
+#[tonic::async_trait]
+impl ArbiterApi for Service {
+    async fn submit(&self, request: Request<pb::SubmitRequest>) -> Result<Response<pb::SubmitReply>, Status> {
+        let action: Action = serde_json::from_str(&request.into_inner().action_json)
+            .map_err(|e| Status::invalid_argument(format!("action invalide : {e}")))?;
+        let core = self.0.clone();
+        // Pilotes et SQLite sont bloquants : hors des fils du runtime.
+        let reply = tokio::task::spawn_blocking(move || core.submit(action))
+            .await
+            .map_err(|_| Status::internal("exécution interrompue"))??;
+        Ok(Response::new(reply))
+    }
+
+    async fn report_human(&self, request: Request<pb::HumanReport>) -> Result<Response<pb::Empty>, Status> {
+        let report = request.into_inner();
+        let idle = Duration::from_millis(report.idle_ms.max(0) as u64);
+        let mut human = lock(&self.0.human)?;
+        human.last_input = Instant::now().checked_sub(idle);
+        human.focused_window = (report.focused_window != 0).then_some(report.focused_window);
+        human.focused_app = (!report.focused_app.is_empty()).then(|| report.focused_app.to_ascii_lowercase());
+        Ok(Response::new(pb::Empty {}))
+    }
+
+    async fn set_policy(&self, request: Request<pb::PolicyRequest>) -> Result<Response<pb::PolicyList>, Status> {
+        let policy: Policy = serde_json::from_str(&request.into_inner().policy_json)
+            .map_err(|e| Status::invalid_argument(format!("politique invalide : {e}")))?;
+        let reply = {
+            let mut arbiter = lock(&self.0.arbiter)?;
+            arbiter.upsert_policy(policy.clone());
+            policies_reply(&arbiter)
+        };
+        info!(id = %policy.id, "politique enregistrée");
+        self.0.emit("policy", serde_json::to_string(&policy).unwrap_or_default());
+        Ok(Response::new(reply))
+    }
+
+    async fn remove_policy(&self, request: Request<pb::PolicyId>) -> Result<Response<pb::PolicyList>, Status> {
+        let id = request.into_inner().id;
+        let mut arbiter = lock(&self.0.arbiter)?;
+        if !arbiter.remove_policy(&id) {
+            return Err(Status::not_found(format!("politique inconnue : {id}")));
+        }
+        Ok(Response::new(policies_reply(&arbiter)))
+    }
+
+    async fn list_policies(&self, _: Request<pb::Empty>) -> Result<Response<pb::PolicyList>, Status> {
+        let arbiter = lock(&self.0.arbiter)?;
+        Ok(Response::new(policies_reply(&arbiter)))
+    }
+
+    type EventsStream = EventStream;
+
+    async fn events(&self, _: Request<pb::Empty>) -> Result<Response<Self::EventsStream>, Status> {
+        // Un abonné trop lent perd des événements plutôt que de ralentir le service.
+        let stream = BroadcastStream::new(self.0.events.subscribe()).filter_map(|e| e.ok().map(Ok));
+        Ok(Response::new(Box::pin(stream)))
+    }
+}
+
+#[tonic::async_trait]
+impl ControlApi for Service {
+    async fn emergency_stop(&self, request: Request<pb::StopRequest>) -> Result<Response<pb::ControlState>, Status> {
+        let source = request.into_inner().source;
+        Ok(Response::new(self.0.emergency_stop(if source.is_empty() { "api" } else { &source })))
+    }
+
+    async fn resume(&self, _: Request<pb::Empty>) -> Result<Response<pb::ControlState>, Status> {
+        Ok(Response::new(self.0.resume()))
+    }
+
+    async fn get_state(&self, _: Request<pb::Empty>) -> Result<Response<pb::ControlState>, Status> {
+        Ok(Response::new(self.0.state()))
+    }
+}
+
+#[tonic::async_trait]
+impl JournalApi for Service {
+    async fn list(&self, request: Request<pb::ListRequest>) -> Result<Response<pb::ListReply>, Status> {
+        let req = request.into_inner();
+        let limit = if req.limit == 0 { 100 } else { req.limit.min(1000) } as usize;
+        let agent = (!req.agent.is_empty()).then_some(req.agent);
+        let entries = lock(&self.0.journal)?.list(agent.as_deref(), limit).map_err(|e| Status::internal(e.to_string()))?;
+        let entry_json = entries
+            .iter()
+            .map(|e| {
+                serde_json::json!({
+                    "id": e.id, "at_ms": e.at_ms, "action": e.action, "inverse": e.inverse,
+                    "decision": e.decision, "status": e.status, "detail": e.detail,
+                })
+                .to_string()
+            })
+            .collect();
+        Ok(Response::new(pb::ListReply { entry_json }))
+    }
+
+    async fn rewind(&self, request: Request<pb::RewindRequest>) -> Result<Response<pb::RewindReply>, Status> {
+        let req = request.into_inner();
+        let core = self.0.clone();
+        let reply = tokio::task::spawn_blocking(move || -> Result<pb::RewindReply, Status> {
+            let agent = (!req.agent.is_empty()).then_some(req.agent);
+            let (steps, irreversible) =
+                lock(&core.journal)?.rewind_plan(agent.as_deref(), req.since_ms).map_err(|e| Status::internal(e.to_string()))?;
+            let mut reply = pb::RewindReply { irreversible_ids: irreversible, ..Default::default() };
+            for step in steps {
+                match core.drivers.input.revert(&step.inverse) {
+                    Ok(_) => {
+                        lock(&core.journal)?.record(&step.action_id, ActionStatus::Rewound, "").map_err(|e| Status::internal(e.to_string()))?;
+                        reply.rewound += 1;
+                    }
+                    Err(e) => {
+                        reply.failures.push(format!("{} : {e}", step.action_id));
+                        // On s'arrête au premier échec : rembobiner plus loin casserait l'ordre.
+                        break;
+                    }
+                }
+            }
+            info!(rewound = reply.rewound, failures = reply.failures.len(), "rembobinage");
+            Ok(reply)
+        })
+        .await
+        .map_err(|_| Status::internal("rembobinage interrompu"))??;
+        Ok(Response::new(reply))
+    }
+}
+
+#[tonic::async_trait]
+impl HealthApi for Service {
+    async fn check(&self, _: Request<pb::Empty>) -> Result<Response<pb::HealthReply>, Status> {
+        Ok(Response::new(pb::HealthReply {
+            status: "ok".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            uptime_ms: self.0.started.elapsed().as_millis() as i64,
+            emergency_stop: self.0.halted.load(Ordering::SeqCst),
+        }))
+    }
+}
+
+/// Routeur gRPC complet.
+pub fn router(core: Arc<Core>) -> tonic::transport::server::Router {
+    tonic::transport::Server::builder()
+        .add_service(ArbiterServer::new(Service(core.clone())))
+        .add_service(ControlServer::new(Service(core.clone())))
+        .add_service(JournalServer::new(Service(core.clone())))
+        .add_service(HealthServer::new(Service(core)))
+}

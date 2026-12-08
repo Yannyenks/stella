@@ -11,6 +11,7 @@ const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
+const { createCoreSupervisor } = require('./core');
 
 const exe = (name) => (process.platform === 'win32' ? `${name}.exe` : name);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -57,6 +58,11 @@ function layout({ packaged, resourcesPath, userData, devRoot }) {
       data: rt,
       envFile: path.join(devRoot, 'platform', '.env'),
       logs: rt,
+      core: {
+        binary: process.env.STELLA_CORE_BIN || path.join('C:', 'stella-build', 'target', 'release', exe('stella-core')),
+        clientDir: path.join(devRoot, 'stella-core', 'clients', 'node'),
+        dataDir: path.join(rt, 'core'),
+      },
     };
   }
   const res = path.join(resourcesPath, 'stella');
@@ -71,6 +77,11 @@ function layout({ packaged, resourcesPath, userData, devRoot }) {
     data,
     envFile: path.join(data, 'stella.env'),
     logs: path.join(data, 'journaux'),
+    core: {
+      binary: path.join(res, 'stella-core', exe('stella-core')),
+      clientDir: path.join(res, 'stella-core', 'clients', 'node'),
+      dataDir: path.join(data, 'core'),
+    },
   };
 }
 
@@ -192,10 +203,27 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
     if (!up) throw new Error('Le serveur STELLA ne démarre pas (voir serveur.log)');
   }
 
+  let core = null;
+  /** stella-core (arbitre, journal, pilotes) : facultatif tant que le binaire n'est pas livré. */
+  async function startCore() {
+    if (!fs.existsSync(L.core.binary)) return;
+    report('Démarrage de l’arbitre de Stella…');
+    core = createCoreSupervisor({
+      ...L.core,
+      logFile: path.join(L.logs, 'stella-core.log'),
+      onEvent: (e) => fs.appendFileSync(path.join(L.logs, 'stella-core.log'), `
+[STELLA] ${new Date().toISOString()} ${JSON.stringify(e)}
+`),
+    });
+    await core.start();
+  }
+
   return {
     layout: L,
+    core: () => core,
     async start() {
       firstRun(L, report);
+      await startCore();
       await startPostgres();
       await startMongo();
       await startVoice();
@@ -204,6 +232,7 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
     },
     /** Arrêt propre : serveur et voix, puis bases (vidage sur disque). */
     async stop() {
+      await core?.stop();
       for (const child of children.reverse()) {
         if (child.exited) continue;
         if (child.stellaName === 'mongod') continue;

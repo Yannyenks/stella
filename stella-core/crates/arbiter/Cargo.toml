@@ -1,0 +1,10 @@
+[package]
+name = "stella-arbiter"
+description = "Arbitre d'entrées : seul passage entre les agents et le PC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+stella-types.workspace = true
+serde.workspace = true

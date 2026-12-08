@@ -1,0 +1,11 @@
+{
+  "name": "stella-core-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Client gRPC minimal de stella-core (tube nommé / socket Unix)",
+  "main": "core-client.js",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "protobufjs": "7.5.4"
+  }
+}

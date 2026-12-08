@@ -1,0 +1,110 @@
+// Stella Core — interface locale entre l'application (Electron, serveur STELLA) et le service natif.
+// Transport : tube nommé \\.\pipe\stella-core (Windows) ou socket Unix (macOS, Linux).
+// Les actions et politiques circulent en JSON, au format du cahier d'implémentation.
+syntax = "proto3";
+
+package stella.core.v1;
+
+message Empty {}
+
+// ── Arbitre ──────────────────────────────────────────────────────────────
+message SubmitRequest {
+  string action_json = 1;
+}
+
+message SubmitReply {
+  string decision = 1;      // allow | ask | deny
+  string method = 2;        // semantic | targeted | focus_lease (si allow)
+  string reason = 3;        // motif (si ask ou deny)
+  string action_id = 4;     // identifiant dans le journal
+  string status = 5;        // executed | failed | refused
+  string observed = 6;      // état observé après l'action (vérification)
+}
+
+message HumanReport {
+  int64 idle_ms = 1;        // temps depuis la dernière entrée humaine réelle
+  uint64 focused_window = 2;
+  string focused_app = 3;
+}
+
+message PolicyRequest {
+  string policy_json = 1;
+}
+
+message PolicyId {
+  string id = 1;
+}
+
+message PolicyList {
+  repeated string policy_json = 1;
+}
+
+message Event {
+  string kind = 1;          // action | emergency_stop | resume | policy | human
+  int64 at_ms = 2;
+  string json = 3;
+}
+
+service Arbiter {
+  rpc Submit(SubmitRequest) returns (SubmitReply);
+  rpc ReportHuman(HumanReport) returns (Empty);
+  rpc SetPolicy(PolicyRequest) returns (PolicyList);
+  rpc RemovePolicy(PolicyId) returns (PolicyList);
+  rpc ListPolicies(Empty) returns (PolicyList);
+  rpc Events(Empty) returns (stream Event);
+}
+
+// ── Contrôle ─────────────────────────────────────────────────────────────
+message StopRequest {
+  string source = 1;        // voice | keyboard | mouse_shake | dashboard | api
+}
+
+message ControlState {
+  bool emergency_stop = 1;
+  int64 changed_at_ms = 2;
+  double latency_ms = 3;    // durée de l'arrêt (coupure des pilotes comprise)
+}
+
+service Control {
+  rpc EmergencyStop(StopRequest) returns (ControlState);
+  rpc Resume(Empty) returns (ControlState);
+  rpc GetState(Empty) returns (ControlState);
+}
+
+// ── Journal ──────────────────────────────────────────────────────────────
+message ListRequest {
+  string agent = 1;         // vide : tous les agents
+  uint32 limit = 2;
+}
+
+message ListReply {
+  repeated string entry_json = 1;
+}
+
+message RewindRequest {
+  string agent = 1;         // vide : tous les agents
+  int64 since_ms = 2;
+}
+
+message RewindReply {
+  uint32 rewound = 1;
+  repeated string irreversible_ids = 2;
+  repeated string failures = 3;
+}
+
+service Journal {
+  rpc List(ListRequest) returns (ListReply);
+  rpc Rewind(RewindRequest) returns (RewindReply);
+}
+
+// ── Santé ────────────────────────────────────────────────────────────────
+message HealthReply {
+  string status = 1;
+  string version = 2;
+  int64 uptime_ms = 3;
+  bool emergency_stop = 4;
+}
+
+service Health {
+  rpc Check(Empty) returns (HealthReply);
+}

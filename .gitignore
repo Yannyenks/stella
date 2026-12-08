@@ -27,3 +27,6 @@ stella.env
 *.log
 install-test-dir.txt
 desktop/test-*.js
+
+# stella-core (Rust)
+stella-core/target/

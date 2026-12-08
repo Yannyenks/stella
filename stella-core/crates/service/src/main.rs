@@ -1,0 +1,118 @@
+//! stella-core : service natif de Stella Constellation.
+//!
+//! Usage :
+//!   stella-core [--data DOSSIER] [--pipe \\.\pipe\stella-core | --socket CHEMIN | --tcp 127.0.0.1:PORT]
+//!
+//! Journaux structurés (JSON) sur la sortie standard. Arrêt propre sur Ctrl+C.
+
+use std::path::PathBuf;
+
+use stella_drivers::fake::FakeDrivers;
+use stella_journal::Journal;
+use tracing::{error, info};
+
+enum Listen {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Pipe(String),
+    #[cfg_attr(windows, allow(dead_code))]
+    Socket(PathBuf),
+    Tcp(std::net::SocketAddr),
+}
+
+struct Args {
+    data: PathBuf,
+    listen: Listen,
+}
+
+fn default_data_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("STELLA").join("core")
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut data = default_data_dir();
+    #[cfg(windows)]
+    let mut listen = Listen::Pipe(stella_core::transport::DEFAULT_PIPE.to_string());
+    #[cfg(not(windows))]
+    let mut listen = Listen::Socket(default_data_dir().join("stella-core.sock"));
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().ok_or_else(|| format!("valeur manquante après {arg}"));
+        match arg.as_str() {
+            "--data" => data = PathBuf::from(value()?),
+            "--pipe" => listen = Listen::Pipe(value()?),
+            "--socket" => listen = Listen::Socket(PathBuf::from(value()?)),
+            "--tcp" => {
+                let addr: std::net::SocketAddr = value()?.parse().map_err(|e| format!("adresse invalide : {e}"))?;
+                if !addr.ip().is_loopback() {
+                    return Err("stella-core n'écoute qu'en local (127.0.0.1)".into());
+                }
+                listen = Listen::Tcp(addr);
+            }
+            "--version" => {
+                println!("stella-core {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            other => return Err(format!("option inconnue : {other}")),
+        }
+    }
+    Ok(Args { data, listen })
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    info!("arrêt demandé");
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .json()
+        .with_current_span(false)
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
+    if let Err(message) = run().await {
+        error!(%message, "stella-core s'arrête");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<(), String> {
+    let args = parse_args()?;
+    std::fs::create_dir_all(&args.data).map_err(|e| format!("dossier de données {} : {e}", args.data.display()))?;
+    let journal = Journal::open(&args.data.join("journal.db")).map_err(|e| e.to_string())?;
+    // Phase 0 : pilotes factices. Les pilotes Windows réels arrivent en phase 1.
+    let core = stella_core::Core::new(journal, FakeDrivers::default().into_drivers());
+    let router = stella_core::router(core);
+    info!(version = env!("CARGO_PKG_VERSION"), data = %args.data.display(), "stella-core démarre");
+
+    match args.listen {
+        Listen::Tcp(addr) => {
+            info!(%addr, "écoute TCP locale");
+            router.serve_with_shutdown(addr, shutdown_signal()).await.map_err(|e| e.to_string())
+        }
+        #[cfg(windows)]
+        Listen::Pipe(name) => {
+            let incoming = stella_core::transport::pipe_incoming(name.clone()).map_err(|e| format!("tube nommé {name} : {e}"))?;
+            info!(pipe = %name, "écoute sur le tube nommé");
+            router.serve_with_incoming_shutdown(incoming, shutdown_signal()).await.map_err(|e| e.to_string())
+        }
+        #[cfg(not(windows))]
+        Listen::Pipe(_) => Err("les tubes nommés n'existent que sous Windows : utilisez --socket".into()),
+        #[cfg(unix)]
+        Listen::Socket(path) => {
+            let _ = std::fs::remove_file(&path);
+            let listener = tokio::net::UnixListener::bind(&path).map_err(|e| format!("socket {} : {e}", path.display()))?;
+            info!(socket = %path.display(), "écoute sur le socket Unix");
+            let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
+            router.serve_with_incoming_shutdown(incoming, shutdown_signal()).await.map_err(|e| e.to_string())
+        }
+        #[cfg(not(unix))]
+        Listen::Socket(_) => Err("les sockets Unix ne sont pas disponibles ici : utilisez --pipe".into()),
+    }
+}

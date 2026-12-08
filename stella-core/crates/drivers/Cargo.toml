@@ -1,0 +1,11 @@
+[package]
+name = "stella-drivers"
+description = "Interfaces des pilotes par système (entrées, écrans, capture, accessibilité, instantanés)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+stella-types.workspace = true
+thiserror.workspace = true
+serde.workspace = true

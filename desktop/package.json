@@ -11,7 +11,8 @@
     "dist:win": "electron-builder --win nsis",
     "dist:mac": "electron-builder --mac dmg",
     "dist:linux": "electron-builder --linux AppImage deb",
-    "prepare:resources": "node build-resources.mjs"
+    "prepare:resources": "node build-resources.mjs",
+    "test": "node --test test/"
   },
   "license": "UNLICENSED",
   "devDependencies": {
@@ -33,7 +34,8 @@
       "splash.js",
       "splash-preload.js",
       "build/icon.png",
-      "build/icon.ico"
+      "build/icon.ico",
+      "core.js"
     ],
     "extraResources": [
       {

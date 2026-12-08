@@ -53,6 +53,15 @@ jobs:
           npm run build:chat
           npm run build:client
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Construire stella-core (Rust) et son client
+        shell: bash
+        run: |
+          cargo test --manifest-path stella-core/Cargo.toml --quiet
+          cargo build --manifest-path stella-core/Cargo.toml --release -p stella-core
+          (cd stella-core/clients/node && npm install --omit=dev --no-audit --no-fund)
+
       - name: Télécharger PostgreSQL, MongoDB et les outils
         run: node desktop/fetch-runtime.mjs
 
