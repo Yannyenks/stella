@@ -14,6 +14,8 @@ const { createCoreClient } = require('../../stella-core/clients/node/core-client
 const c = createCoreClient({ timeoutMs: 8000 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'stella-demo-'));
+// Suffixe unique : chaque essai a ses propres documents et son propre navigateur.
+const run = path.basename(work).replace('stella-demo-', '').toLowerCase();
 
 async function waitWindow(predicate, ms = 30000) {
   const t0 = Date.now();
@@ -48,10 +50,10 @@ async function write(agent, window, app, target, text, intent, step = 4) {
 }
 
 async function nova() {
-  const file = path.join(work, 'compte-rendu-nova.txt');
+  const file = path.join(work, `compte-rendu-nova-${run}.txt`);
   fs.writeFileSync(file, '');
   spawn('notepad.exe', [file], { detached: true, stdio: 'ignore' }).unref();
-  const win = await waitWindow((w) => w.app === 'notepad.exe' && w.title.includes('compte-rendu-nova'));
+  const win = await waitWindow((w) => w.app === 'notepad.exe' && w.title.includes(`compte-rendu-nova-${run}`));
   if (!win) return console.log('✗ nova   Bloc-notes introuvable');
   await sleep(800);
   // Sécurité : n'écrire que dans notre propre document, vide (jamais dans un onglet de l'utilisateur).
@@ -62,38 +64,55 @@ async function nova() {
 }
 
 async function lyra() {
-  const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+  const chrome = String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`;
   if (!fs.existsSync(chrome)) return console.log('✗ lyra   Chrome introuvable');
+  // Chrome de Stella : profil séparé et port de pilotage local (jamais le navigateur personnel).
+  const port = 9300 + Math.floor(Math.random() * 600);
   const profile = path.join(work, 'chrome-profil');
-  spawn(chrome, [`--user-data-dir=${profile}`, '--force-renderer-accessibility', '--no-first-run', '--new-window', `file:///${path.join(__dirname, 'formulaire.html').replace(/\\/g, '/')}`], { detached: true, stdio: 'ignore' }).unref();
+  spawn(chrome, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--no-first-run', '--no-default-browser-check', '--new-window', `file:///${path.join(__dirname, 'formulaire.html').split(path.sep).join('/')}`], { detached: true, stdio: 'ignore' }).unref();
   const win = await waitWindow((w) => w.app === 'chrome.exe' && w.title.includes('Demande de devis'));
   if (!win) return console.log('✗ lyra   formulaire Chrome introuvable');
-  await sleep(1500);
+  await sleep(800);
+  const page = (target, op, args, intent) =>
+    c
+      .submit({ agent: 'lyra', screen: 'real', level: 'api', target: { app: 'chrome.exe', path: 'formulaire.html', ...target }, op, args: { cdp_port: String(port), ...args }, intent, reversible: true, inverse: { op: 'noop', target: {}, args: {} } })
+      .then((r) => (console.log(`${r.status === 'executed' ? '✓' : '✗'} lyra   ${intent}${r.reason ? ` — ${r.reason}` : ''}`), r));
   for (const [name, value, intent] of [
     ['Société', 'Hôtel Les Cocotiers', 'Je remplis la société'],
     ['Contact', 'Mme Ngo, 6 99 00 00 00', 'Je remplis le contact'],
     ['Besoin', 'Devis pour 40 panneaux solaires, livraison à Kribi', 'Je décris le besoin'],
   ]) {
-    await write('lyra', win.window, 'chrome.exe', { role: 'edit', name }, value, intent, 6);
+    for (let i = 6; i < value.length + 6; i += 6) {
+      await page({ role: 'edit', name }, 'set_value', { value: value.slice(0, i) }, intent);
+      await sleep(120);
+    }
   }
-  await act('lyra', win.window, 'chrome.exe', { role: 'button', name: 'Envoyer la demande' }, 'invoke', {}, 'J’envoie le formulaire de démonstration');
+  await page({ role: 'button', name: 'Envoyer la demande' }, 'invoke', {}, 'J’envoie le formulaire de démonstration');
 }
 
 async function orion() {
   const excel = 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE';
   if (!fs.existsSync(excel)) return console.log('✗ orion  Excel introuvable');
-  const book = path.join(work, 'ventes-orion.csv');
+  const book = path.join(work, `ventes-orion-${run}.csv`);
   // BOM UTF-8 et virgules : lu correctement par Excel quelle que soit la langue de Windows.
   fs.writeFileSync(book, '﻿Région,Ventes (FCFA)\nDouala,\nYaoundé,\nBafoussam,\n', 'utf8');
   spawn(excel, [book], { detached: true, stdio: 'ignore' }).unref();
-  const win = await waitWindow((w) => w.app === 'excel.exe' && w.title.includes('ventes-orion'), 60000);
+  const win = await waitWindow((w) => w.app === 'excel.exe' && w.title.includes(`ventes-orion-${run}`), 60000);
   if (!win) return console.log('✗ orion  Excel introuvable');
   await sleep(2500);
-  const cells = flatten(await c.tree(win.window, 9)).filter((n) => n.role === 'data_item');
-  console.log(`  orion  ${cells.length} cellules accessibles`);
-  for (const [cell, value] of [['B2', '18450000'], ['B3', '14200000'], ['B4', '6730000']]) {
-    const found = cells.find((n) => n.name === cell || n.name.startsWith(`${cell} `) || n.name.startsWith(`"`) && n.name.includes(cell));
-    await act('orion', win.window, 'excel.exe', { role: 'data_item', name: found ? found.name : cell }, 'set_value', { value }, `Je remplis ${cell}`);
+  // Excel par COM (niveau API du cahier) : cellules écrites dans le classeur, sans l'affichage.
+  for (const [cell, value, intent] of [
+    ['B2', '18450000', 'Je remplis Douala'],
+    ['B3', '14200000', 'Je remplis Yaoundé'],
+    ['B4', '6730000', 'Je remplis Bafoussam'],
+    ['A5', 'Total', 'J’ajoute la ligne Total'],
+    ['B5', '=SUM(B2:B4)', 'Je calcule le total'],
+  ]) {
+    const reply = await c.submit({
+      agent: 'orion', screen: 'real', level: 'api', target: { app: 'excel.exe', path: `ventes-orion-${run}`, name: cell },
+      op: 'set_value', args: { value }, intent, reversible: true, inverse: { op: 'noop', target: {}, args: {} },
+    });
+    console.log(`${reply.status === 'executed' ? '✓' : '✗'} orion  ${intent}${reply.observed ? ` (${reply.observed})` : ''}${reply.reason ? ` — ${reply.reason}` : ''}`);
     await sleep(400);
   }
 }

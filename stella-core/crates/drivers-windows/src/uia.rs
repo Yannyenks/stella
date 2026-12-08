@@ -122,7 +122,24 @@ pub fn perform(action_op: &str, target: &Target, args: &std::collections::BTreeM
                     .GetCurrentPatternAs(UIA_ValuePatternId)
                     .map_err(|_| DriverError::Unsupported("ce champ n'accepte pas de valeur directe".into()))?;
                 value.SetValue(&BSTR::from(text.as_str())).map_err(|e| DriverError::Rejected(e.message().to_string()))?;
-                Ok((read_value(&element), point))
+                // Vérification après action : certaines applications (Excel) confirment avant
+                // d'enregistrer. On relit depuis une recherche neuve ; une seule réécriture si besoin.
+                let verify = || -> Option<String> {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    find(&auto, target).ok().and_then(|fresh| read_value(&fresh))
+                };
+                let mut observed = verify();
+                if observed.as_deref() != Some(text.as_str()) {
+                    value.SetValue(&BSTR::from(text.as_str())).map_err(|e| DriverError::Rejected(e.message().to_string()))?;
+                    observed = verify();
+                }
+                if observed.as_deref() != Some(text.as_str()) {
+                    return Err(DriverError::Rejected(format!(
+                        "valeur non retenue par l'application (lu : « {} »)",
+                        observed.unwrap_or_default()
+                    )));
+                }
+                Ok((observed, point))
             }
             "toggle" => {
                 let toggle: IUIAutomationTogglePattern =

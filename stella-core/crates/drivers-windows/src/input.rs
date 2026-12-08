@@ -196,6 +196,16 @@ impl WindowsInput {
 impl InputDriver for WindowsInput {
     fn inject(&self, action: &Action, method: InjectionMethod) -> DriverResult<Outcome> {
         self.check()?;
+        // Excel par COM (niveau API) : cellule écrite dans le classeur, sans l'affichage.
+        if crate::office::handles(&action.target, action.level) {
+            let (observed, point) = crate::office::perform(&action.op, &action.target, &action.args)?;
+            return Ok(Outcome { observed, point });
+        }
+        // Navigateur piloté (CDP) : action dans la page, sans focus ni curseur.
+        if crate::cdp::handles(&action.target, action.level) {
+            let (observed, point) = crate::cdp::perform(&action.op, &action.target, &action.args)?;
+            return Ok(Outcome { observed, point });
+        }
         match method {
             InjectionMethod::Semantic => {
                 let (observed, point) = uia::perform(&action.op, &action.target, &action.args)?;
@@ -210,6 +220,23 @@ impl InputDriver for WindowsInput {
         if action.op != "set_value" {
             return Ok(None);
         }
+        if crate::office::handles(&action.target, action.level) {
+            return Ok(Some(InverseOp {
+                op: "set_value".into(),
+                target: action.target.clone(),
+                args: [("value".to_string(), crate::office::before(&action.target)?), ("office".to_string(), "excel".to_string())].into(),
+            }));
+        }
+        if crate::cdp::handles(&action.target, action.level) {
+            let mut read = action.args.clone();
+            read.remove("value");
+            let (before, _) = crate::cdp::perform("read", &action.target, &read)?;
+            return Ok(before.map(|before| InverseOp {
+                op: "set_value".into(),
+                target: action.target.clone(),
+                args: [("value".to_string(), before), ("cdp_port".to_string(), crate::cdp::port(&action.args).to_string())].into(),
+            }));
+        }
         let auto = uia::automation()?;
         let element = uia::find(&auto, &action.target)?;
         Ok(uia::read_value(&element).map(|before| InverseOp {
@@ -221,7 +248,13 @@ impl InputDriver for WindowsInput {
 
     fn revert(&self, inverse: &InverseOp) -> DriverResult<Outcome> {
         self.check()?;
-        let (observed, point) = uia::perform(&inverse.op, &inverse.target, &inverse.args)?;
+        let (observed, point) = if inverse.args.contains_key("office") {
+            crate::office::perform(&inverse.op, &inverse.target, &inverse.args)?
+        } else if inverse.args.contains_key("cdp_port") {
+            crate::cdp::perform(&inverse.op, &inverse.target, &inverse.args)?
+        } else {
+            uia::perform(&inverse.op, &inverse.target, &inverse.args)?
+        };
         Ok(Outcome { observed, point })
     }
 

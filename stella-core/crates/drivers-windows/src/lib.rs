@@ -7,10 +7,14 @@
 //!   injectées, par Stella ou un autre programme, sont ignorées), l'arrêt d'urgence au clavier
 //!   (Ctrl+Alt+Échap) et la souris secouée.
 
+/// Navigateurs Chromium par CDP (portable : aucun appel Win32).
+pub mod cdp;
 #[cfg(windows)]
 pub mod human;
 #[cfg(windows)]
 pub mod input;
+#[cfg(windows)]
+pub mod office;
 #[cfg(windows)]
 pub mod uia;
 #[cfg(windows)]
