@@ -116,6 +116,52 @@ service Desktop {
   rpc Tree(TreeRequest) returns (TreeReply);
 }
 
+// ── Écrans (phase 2) : écrans invisibles, téléportation, capture, agents ──
+message ScreenList {
+  string screens_json = 1;  // [{ id, kind, width, height }]
+}
+
+message CreateScreenRequest {
+  uint32 width = 1;
+  uint32 height = 2;
+}
+
+message ScreenId {
+  string id = 1;
+}
+
+message MoveWindowRequest {
+  uint64 window = 1;
+  string screen_id = 2;     // « real » : retour à la position d'origine
+}
+
+message CaptureRequest {
+  uint64 window = 1;
+  uint32 max_width = 2;
+}
+
+message FrameReply {
+  uint64 window = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  bytes jpeg = 4;           // vide si l'image n'a pas changé
+  bool changed = 5;
+  string screen_id = 6;
+}
+
+message AgentList {
+  string agents_json = 1;   // [{ agent, windows:[{ window, title, app, screen }], intent, status, at_ms, actions }]
+}
+
+service Display {
+  rpc Screens(Empty) returns (ScreenList);
+  rpc CreateScreen(CreateScreenRequest) returns (ScreenList);
+  rpc DestroyScreen(ScreenId) returns (ScreenList);
+  rpc MoveWindow(MoveWindowRequest) returns (ScreenList);
+  rpc Capture(CaptureRequest) returns (FrameReply);
+  rpc Agents(Empty) returns (AgentList);
+}
+
 // ── Santé ────────────────────────────────────────────────────────────────
 message HealthReply {
   string status = 1;

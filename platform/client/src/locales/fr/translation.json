@@ -5033,5 +5033,6 @@
   "com_ui_select_search_provider": "Rechercher un fournisseur par nom",
   "com_ui_size_sort": "Trier par taille",
   "com_ui_storage_filter_sort": "Filtrer et trier par stockage",
-  "com_ui_x_selected": "{{0}} sélectionné"
+  "com_ui_x_selected": "{{0}} sélectionné",
+  "com_ui_stella_constellation": "Constellation"
 }

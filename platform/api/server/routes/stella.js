@@ -115,13 +115,75 @@ router.put('/control/access', (req, res) => {
   res.json(setControlAccess(req.user.id, req.body ?? {}));
 });
 
-router.get('/control/screen', async (req, res) => {
+/** Voir ou déplacer les fenêtres du PC qui héberge STELLA : réservé à l'administrateur. */
+function hostOnly(req, res, next) {
+  if (req.user?.role !== 'ADMIN') {
+    return res.status(403).json({ message: "Réservé à l'administrateur de ce poste." });
+  }
+  next();
+}
+
+router.get('/control/screen', hostOnly, async (req, res) => {
   const width = Math.min(Math.max(Number(req.query.width) || 1280, 320), 1920);
   const frame = await captureScreen(width);
   if (!frame) {
     return res.status(503).json({ message: "La vue de l'écran n'est disponible que sur Windows pour le moment." });
   }
   res.set('Cache-Control', 'no-store').json(frame);
+});
+
+// ── Constellation : mur d'écrans (agents, captures, écrans invisibles, téléportation) ──
+const coreError = (res, error) =>
+  res.status(503).json({ message: `Arbitre stella-core indisponible : ${error.message}` });
+
+router.get('/constellation/agents', hostOnly, async (req, res) => {
+  if (!core) return res.json({ available: false, agents: [], screens: [] });
+  try {
+    const [agents, screens] = await Promise.all([core.agents(), core.screens()]);
+    res.set('Cache-Control', 'no-store').json({ available: true, agents, screens });
+  } catch (error) {
+    coreError(res, error);
+  }
+});
+
+router.get('/constellation/frame/:window', hostOnly, async (req, res) => {
+  if (!core) return res.sendStatus(503);
+  const window = Number(req.params.window);
+  const width = Math.min(Math.max(Number(req.query.w) || 480, 160), 1920);
+  if (!Number.isSafeInteger(window) || window <= 0) return res.status(400).json({ message: 'Fenêtre invalide.' });
+  try {
+    const frame = await core.capture(window, width);
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Stella-Screen', frame.screenId || 'real');
+    // Image inchangée : rien à renvoyer, le navigateur garde la précédente.
+    if (!frame.changed || !frame.jpeg?.length) return res.sendStatus(204);
+    res.type('image/jpeg').send(Buffer.from(frame.jpeg));
+  } catch (error) {
+    res.status(404).json({ message: error.message });
+  }
+});
+
+/** Envoie une fenêtre sur un écran invisible (créé au besoin) ou la ramène sur l'écran réel. */
+router.post('/constellation/window/:window', hostOnly, async (req, res) => {
+  if (!core) return res.sendStatus(503);
+  const window = Number(req.params.window);
+  const target = String(req.body?.screen || 'real');
+  if (!Number.isSafeInteger(window) || window <= 0) return res.status(400).json({ message: 'Fenêtre invalide.' });
+  try {
+    let screen = target;
+    if (target === 'invisible') {
+      const screens = await core.screens();
+      screen = screens.find((s) => s.kind === 'virtual')?.id ?? (await core.createScreen(1920, 1080)).find((s) => s.kind === 'virtual').id;
+    }
+    const screens = await core.moveWindow(window, screen);
+    if (req.body?.takeover) {
+      applyControlCommand(req.user.id, 'takeover');
+      mirrorToCore('takeover');
+    }
+    res.json({ screen, screens });
+  } catch (error) {
+    res.status(409).json({ message: error.message });
+  }
 });
 
 module.exports = router;

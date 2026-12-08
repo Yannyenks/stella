@@ -84,7 +84,16 @@ pub struct ScreenInfo {
 pub trait DisplayDriver: Send + Sync {
     fn list(&self) -> DriverResult<Vec<ScreenInfo>>;
     fn create_virtual(&self, width: u32, height: u32) -> DriverResult<ScreenInfo>;
+    /// Détruit l'écran ; ses fenêtres reviennent sur l'écran réel.
     fn destroy(&self, screen_id: &str) -> DriverResult<()>;
+    /// Place une fenêtre sur un écran (« real » : retour à sa position d'origine).
+    fn move_window(&self, _window: u64, _screen_id: &str) -> DriverResult<()> {
+        Err(DriverError::Unsupported("déplacement de fenêtre".into()))
+    }
+    /// Écran actuel d'une fenêtre (« real » par défaut).
+    fn screen_of(&self, _window: u64) -> String {
+        "real".into()
+    }
 }
 
 /// Image capturée (JPEG ou PNG encodé).
@@ -101,6 +110,11 @@ pub struct Frame {
 
 pub trait CaptureDriver: Send + Sync {
     fn capture(&self, screen_id: &str) -> DriverResult<Frame>;
+    /// Image d'une fenêtre (même cachée ou hors de l'écran), réduite à `max_width` pixels.
+    /// `changed` est faux si l'image est identique à la précédente capture de cette fenêtre.
+    fn capture_window(&self, _window: u64, _max_width: u32) -> DriverResult<Frame> {
+        Err(DriverError::Unsupported("capture de fenêtre".into()))
+    }
 }
 
 /// Instantanés copie-sur-écriture de l'espace de travail d'une tâche (bureaux parallèles).

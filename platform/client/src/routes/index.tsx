@@ -74,6 +74,10 @@ const loadEventsConnect = () =>
   importWithRecovery(() => import('./EventsConnect')).then((m) => ({ Component: m.default }));
 
 /** Everything that runs an agent unattended: schedules and event subscriptions together. */
+const loadConstellation = () =>
+  importWithRecovery(() => import('~/components/Stella/Constellation/MurEcrans')).then((m) => ({
+    Component: m.default,
+  }));
 const loadStellaControl = () =>
   importWithRecovery(() => import('~/components/Stella/Control/ControlPage')).then((m) => ({
     Component: m.default,
@@ -243,6 +247,10 @@ export const router = createBrowserRouter(
                 {
                   path: 'controle',
                   lazy: loadStellaControl,
+                },
+                {
+                  path: 'constellation',
+                  lazy: loadConstellation,
                 },
                 {
                   path: 'skills/new',

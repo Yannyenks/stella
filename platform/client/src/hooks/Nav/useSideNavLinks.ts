@@ -4,6 +4,7 @@ import { MCPIcon, OpenAIMinimalIcon } from '@librechat/client';
 import {
   Bot,
   MonitorPlay,
+  Sparkles,
   Brain,
   Bookmark,
   Workflow,
@@ -164,6 +165,16 @@ export default function useSideNavLinks({
       id: 'stella-control',
       navigates: true,
       onClick: () => navigate('/controle'),
+    });
+
+    // STELLA Constellation : mur d'écrans des agents au travail.
+    links.push({
+      title: 'com_ui_stella_constellation',
+      label: '',
+      icon: Sparkles,
+      id: 'stella-constellation',
+      navigates: true,
+      onClick: () => navigate('/constellation'),
     });
 
     if (hasAccessToSkills && skillsEnabled) {

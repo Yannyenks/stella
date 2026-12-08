@@ -10,6 +10,10 @@
 /// Navigateurs Chromium par CDP (portable : aucun appel Win32).
 pub mod cdp;
 #[cfg(windows)]
+pub mod capture;
+#[cfg(windows)]
+pub mod display;
+#[cfg(windows)]
 pub mod human;
 #[cfg(windows)]
 pub mod input;
@@ -33,9 +37,10 @@ pub fn windows_drivers(on_emergency: std::sync::Arc<dyn Fn(&'static str) + Send 
     Ok(stella_drivers::Drivers {
         input: Box::new(input),
         accessibility: Box::new(uia::WindowsAccessibility),
-        // Écrans invisibles, capture et instantanés : phases 2 et 5.
-        display: Box::new(fake.clone()),
-        capture: Box::new(fake.clone()),
+        // Écrans invisibles logiciels et capture par fenêtre (phase 2, étape A).
+        display: Box::new(display::SoftwareDisplays::default()),
+        capture: Box::new(capture::WindowsCapture::default()),
+        // Instantanés : phase 5.
         snapshot: Box::new(fake),
         human: Some(Box::new(monitor)),
     })

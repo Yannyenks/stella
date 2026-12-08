@@ -28,6 +28,7 @@ pub mod pb {
 use pb::arbiter_server::{Arbiter as ArbiterApi, ArbiterServer};
 use pb::control_server::{Control as ControlApi, ControlServer};
 use pb::desktop_server::{Desktop as DesktopApi, DesktopServer};
+use pb::display_server::{Display as DisplayApi, DisplayServer};
 use pb::health_server::{Health as HealthApi, HealthServer};
 use pb::journal_server::{Journal as JournalApi, JournalServer};
 
@@ -41,6 +42,17 @@ pub struct Core {
     changed_at_ms: Mutex<(i64, f64)>,
     events: broadcast::Sender<pb::Event>,
     started: Instant,
+    /// Activité de chaque agent (fenêtres touchées, dernière intention) pour le mur d'écrans.
+    agents: Mutex<std::collections::BTreeMap<String, AgentActivity>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct AgentActivity {
+    windows: std::collections::BTreeSet<u64>,
+    intent: String,
+    status: String,
+    at_ms: i64,
+    actions: u64,
 }
 
 fn lock<'a, T>(m: &'a Mutex<T>) -> Result<std::sync::MutexGuard<'a, T>, Status> {
@@ -67,6 +79,7 @@ impl Core {
             changed_at_ms: Mutex::new((now_ms(), 0.0)),
             events,
             started: Instant::now(),
+            agents: Mutex::new(Default::default()),
         })
     }
 
@@ -171,6 +184,16 @@ impl Core {
             }
         }
         info!(agent = %action.agent, op = %action.op, decision = %reply.decision, status = %reply.status, "action");
+        if let Ok(mut agents) = self.agents.lock() {
+            let entry = agents.entry(action.agent.clone()).or_default();
+            if let Some(w) = action.target.window {
+                entry.windows.insert(w);
+            }
+            entry.intent = action.intent.clone();
+            entry.status = reply.status.clone();
+            entry.at_ms = now_ms();
+            entry.actions += 1;
+        }
         self.emit(
             "action",
             serde_json::json!({
@@ -342,6 +365,92 @@ impl DesktopApi for Service {
     }
 }
 
+fn screens_reply(core: &Core) -> Result<pb::ScreenList, Status> {
+    let list = core.drivers.display.list().map_err(|e| Status::unavailable(e.to_string()))?;
+    Ok(pb::ScreenList { screens_json: serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()) })
+}
+
+#[tonic::async_trait]
+impl DisplayApi for Service {
+    async fn screens(&self, _: Request<pb::Empty>) -> Result<Response<pb::ScreenList>, Status> {
+        Ok(Response::new(screens_reply(&self.0)?))
+    }
+
+    async fn create_screen(&self, request: Request<pb::CreateScreenRequest>) -> Result<Response<pb::ScreenList>, Status> {
+        let req = request.into_inner();
+        let w = if req.width == 0 { 1920 } else { req.width.min(7680) };
+        let h = if req.height == 0 { 1080 } else { req.height.min(4320) };
+        self.0.drivers.display.create_virtual(w, h).map_err(|e| Status::unavailable(e.to_string()))?;
+        info!(width = w, height = h, "écran invisible créé");
+        Ok(Response::new(screens_reply(&self.0)?))
+    }
+
+    async fn destroy_screen(&self, request: Request<pb::ScreenId>) -> Result<Response<pb::ScreenList>, Status> {
+        let id = request.into_inner().id;
+        let core = self.0.clone();
+        let target = id.clone();
+        tokio::task::spawn_blocking(move || core.drivers.display.destroy(&target))
+            .await
+            .map_err(|_| Status::internal("destruction interrompue"))?
+            .map_err(|e| Status::not_found(e.to_string()))?;
+        info!(screen = %id, "écran invisible détruit");
+        Ok(Response::new(screens_reply(&self.0)?))
+    }
+
+    /// Téléportation demandée par l'utilisateur (dashboard) : ce n'est pas un geste d'agent.
+    async fn move_window(&self, request: Request<pb::MoveWindowRequest>) -> Result<Response<pb::ScreenList>, Status> {
+        let req = request.into_inner();
+        let core = self.0.clone();
+        let screen = req.screen_id.clone();
+        let window = req.window;
+        tokio::task::spawn_blocking(move || core.drivers.display.move_window(req.window, &req.screen_id))
+            .await
+            .map_err(|_| Status::internal("déplacement interrompu"))?
+            .map_err(|e| Status::failed_precondition(e.to_string()))?;
+        info!(window, screen = %screen, "fenêtre déplacée");
+        self.0.emit("window_moved", serde_json::json!({ "window": window, "screen": screen }).to_string());
+        Ok(Response::new(screens_reply(&self.0)?))
+    }
+
+    async fn capture(&self, request: Request<pb::CaptureRequest>) -> Result<Response<pb::FrameReply>, Status> {
+        let req = request.into_inner();
+        let core = self.0.clone();
+        let max = if req.max_width == 0 { 640 } else { req.max_width };
+        let window = req.window;
+        let frame = tokio::task::spawn_blocking(move || core.drivers.capture.capture_window(window, max))
+            .await
+            .map_err(|_| Status::internal("capture interrompue"))?
+            .map_err(|e| Status::not_found(e.to_string()))?;
+        Ok(Response::new(pb::FrameReply {
+            window,
+            width: frame.width,
+            height: frame.height,
+            jpeg: frame.data,
+            changed: frame.changed,
+            screen_id: self.0.drivers.display.screen_of(window),
+        }))
+    }
+
+    async fn agents(&self, _: Request<pb::Empty>) -> Result<Response<pb::AgentList>, Status> {
+        let snapshot = lock(&self.0.agents)?.clone();
+        let core = self.0.clone();
+        let titles = tokio::task::spawn_blocking(move || core.drivers.accessibility.windows().unwrap_or_default()).await.unwrap_or_default();
+        let list: Vec<serde_json::Value> = snapshot
+            .into_iter()
+            .map(|(agent, a)| {
+                let windows: Vec<serde_json::Value> = a
+                    .windows
+                    .iter()
+                    .filter_map(|w| titles.iter().find(|t| t.window == *w))
+                    .map(|t| serde_json::json!({ "window": t.window, "title": t.title, "app": t.app, "screen": self.0.drivers.display.screen_of(t.window) }))
+                    .collect();
+                serde_json::json!({ "agent": agent, "windows": windows, "intent": a.intent, "status": a.status, "at_ms": a.at_ms, "actions": a.actions })
+            })
+            .collect();
+        Ok(Response::new(pb::AgentList { agents_json: serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()) }))
+    }
+}
+
 #[tonic::async_trait]
 impl HealthApi for Service {
     async fn check(&self, _: Request<pb::Empty>) -> Result<Response<pb::HealthReply>, Status> {
@@ -361,5 +470,6 @@ pub fn router(core: Arc<Core>) -> tonic::transport::server::Router {
         .add_service(ControlServer::new(Service(core.clone())))
         .add_service(JournalServer::new(Service(core.clone())))
         .add_service(DesktopServer::new(Service(core.clone())))
+        .add_service(DisplayServer::new(Service(core.clone())))
         .add_service(HealthServer::new(Service(core)))
 }
