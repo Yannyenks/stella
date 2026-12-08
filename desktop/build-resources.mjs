@@ -46,7 +46,9 @@ function copy(from, to, { excludeDirs = [], excludeFiles = [] } = {}) {
 const SECRET_KEY = /(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDS|JWT|_URI$|CLIENT_ID|PRIVATE|SALT|COOKIE|WEBHOOK|_ID$|ADMIN_PANEL)/i;
 
 function envTemplate() {
-  const lines = fs.readFileSync(path.join(root, 'platform', '.env'), 'utf8').split(/\r?\n/);
+  // Machine de développement : son .env (nettoyé) ; machine de fabrication (CI) : le modèle public.
+  const source = fs.existsSync(path.join(root, 'platform', '.env')) ? '.env' : '.env.example';
+  const lines = fs.readFileSync(path.join(root, 'platform', source), 'utf8').split(/\r?\n/);
   const out = ['# Modèle d’environnement STELLA (sans aucun secret). Les secrets sont créés au premier lancement.'];
   for (const line of lines) {
     const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/);
@@ -131,7 +133,9 @@ step('outils de Stella (fichiers, terminal, navigateur, missions, documents)', (
 
 // Contrôle final : aucun secret connu de la machine de développement dans le contenu préparé.
 step('contrôle des secrets', () => {
-  const env = fs.readFileSync(path.join(root, 'platform', '.env'), 'utf8');
+  const envFile = path.join(root, 'platform', '.env');
+  if (!fs.existsSync(envFile)) return; // machine de fabrication : aucun secret local à rechercher
+  const env = fs.readFileSync(envFile, 'utf8');
   const secrets = [...env.matchAll(/^[ \t]*[A-Z_]*(KEY|SECRET|TOKEN|PASSWORD|CREDS_IV|URI)[A-Z_]*[ \t]*=[ \t]*(\S{12,})[ \t]*$/gm)]
     .map((m) => m[2].replace(/^['"]|['"]$/g, ''))
     .filter((v) => !/^(user_provided|true|false|https?:\/\/[^@]*$)/.test(v));

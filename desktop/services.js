@@ -99,7 +99,8 @@ function firstRun(L, report) {
     DOMAIN_CLIENT: 'http://localhost:3080',
     DOMAIN_SERVER: 'http://localhost:3080',
     MONGO_URI: 'mongodb://127.0.0.1:27017/stella',
-    STELLA_POSTGRES_URI: `postgresql://stella:${pgPassword}@127.0.0.1:5433/stella`,
+    // Base « postgres » créée par initdb : pas besoin de createdb (absent de certaines distributions).
+    STELLA_POSTGRES_URI: `postgresql://stella:${pgPassword}@127.0.0.1:5433/postgres`,
     CREDS_KEY: hex(32),
     CREDS_IV: hex(16),
     JWT_SECRET: hex(32),
@@ -107,7 +108,6 @@ function firstRun(L, report) {
     MEILI_MASTER_KEY: hex(16),
   };
   fs.writeFileSync(L.envFile, Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n', { mode: 0o600 });
-  L.createDatabase = true;
 }
 
 /** Configuration de l'installation : chemins de cette machine substitués aux marqueurs du modèle. */
@@ -157,11 +157,6 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
     spawnSync(path.join(L.bin.pg, exe('pg_ctl')), ['-D', pgData, '-l', path.join(L.logs, 'pg.log'), '-w', '-t', '60', 'start'], { windowsHide: true, stdio: 'ignore' });
     if (!(await waitPort(5433, 60))) throw new Error('PostgreSQL ne démarre pas (voir pg.log)');
     L.ownPostgres = true;
-    if (L.createDatabase) {
-      const uri = readEnv(L.envFile).STELLA_POSTGRES_URI;
-      const password = new URL(uri).password;
-      spawnSync(path.join(L.bin.pg, exe('createdb')), ['-h', '127.0.0.1', '-p', '5433', '-U', 'stella', 'stella'], { env: { ...process.env, PGPASSWORD: password }, windowsHide: true });
-    }
   }
 
   async function startMongo() {

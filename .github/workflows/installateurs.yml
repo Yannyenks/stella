@@ -1,0 +1,106 @@
+# Fabrique les installateurs de STELLA pour Windows, macOS et Linux.
+# Déclenchement : manuel (onglet Actions) ou étiquette de version « v1.2.3 ».
+#
+# Signature (facultative : sans ces secrets, les installateurs sont fabriqués sans signature) :
+#   Windows : WIN_CSC_LINK (certificat .pfx en base64), WIN_CSC_KEY_PASSWORD
+#   macOS   : MAC_CSC_LINK (certificat Developer ID .p12 en base64), MAC_CSC_KEY_PASSWORD,
+#             APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID (notarisation)
+name: Installateurs STELLA
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  fabriquer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cible: win
+          - os: macos-latest
+            cible: mac
+          - os: ubuntu-22.04
+            cible: linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            platform/package-lock.json
+            desktop/package-lock.json
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Construire la plateforme STELLA
+        working-directory: platform
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:data-provider
+          npm run build:data-schemas
+          npm run build:api
+          npm run build:client-package
+          npm run build:chat
+          npm run build:client
+
+      - name: Télécharger PostgreSQL, MongoDB et les outils
+        run: node desktop/fetch-runtime.mjs
+
+      - name: Préparer le contenu de l'installateur
+        working-directory: desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm run prepare:resources
+
+      - name: Fabriquer l'installateur
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ (matrix.cible == 'win' && secrets.WIN_CSC_LINK != '') || (matrix.cible == 'mac' && secrets.MAC_CSC_LINK != '') }}
+          CSC_LINK: ${{ matrix.cible == 'win' && secrets.WIN_CSC_LINK || secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ matrix.cible == 'win' && secrets.WIN_CSC_KEY_PASSWORD || secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Sans certificat, on fabrique sans signature (installateurs de test).
+          if [ -z "$CSC_LINK" ]; then unset CSC_LINK CSC_KEY_PASSWORD; fi
+          npx electron-builder --${{ matrix.cible }} --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STELLA-${{ matrix.cible }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+  publier:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: fabriquer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installateurs
+          merge-multiple: true
+      - name: Publier la version (brouillon)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" installateurs/* \
+            --repo "${GITHUB_REPOSITORY}" --draft --title "STELLA ${GITHUB_REF_NAME}" \
+            --notes "Installateurs Windows, macOS et Linux."
