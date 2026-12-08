@@ -35,7 +35,11 @@
       "splash-preload.js",
       "build/icon.png",
       "build/icon.ico",
-      "core.js"
+      "core.js",
+      "overlay.js",
+      "overlay.html",
+      "overlay-renderer.js",
+      "overlay-preload.js"
     ],
     "extraResources": [
       {

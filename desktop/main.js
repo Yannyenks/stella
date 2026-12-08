@@ -3,6 +3,7 @@
 const path = require('path');
 const { app, BrowserWindow, Menu, Tray, nativeImage, shell, dialog, ipcMain } = require('electron');
 const { createServices } = require('./services');
+const { createOverlay } = require('./overlay');
 
 const URL = 'http://localhost:3080';
 const ICON = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
@@ -14,6 +15,7 @@ if (!app.requestSingleInstanceLock()) {
   let win = null;
   let tray = null;
   let quitting = false;
+  let overlay = null;
 
   const services = createServices({
     packaged: app.isPackaged,
@@ -21,6 +23,8 @@ if (!app.requestSingleInstanceLock()) {
     userData: app.getPath('userData'),
     devRoot: path.resolve(__dirname, '..'),
     onStatus: (text) => splash?.webContents.send('statut', text),
+    // stella-core relancé : la couche des curseurs se réabonne à ses événements.
+    onCoreReady: () => overlay?.resubscribe(),
   });
 
   function showMain() {
@@ -97,6 +101,7 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     try {
       await services.start();
+      if (services.core()) overlay = createOverlay(() => services.core()?.client ?? null);
       showMain();
     } catch (error) {
       splash?.close();
@@ -116,6 +121,7 @@ if (!app.requestSingleInstanceLock()) {
     quitting = true;
     event.preventDefault();
     tray?.destroy();
+    overlay?.close();
     try {
       await services.stop();
     } finally {

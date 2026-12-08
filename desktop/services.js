@@ -134,7 +134,7 @@ function writeConfig(L) {
   return file;
 }
 
-function createServices({ packaged, resourcesPath, userData, devRoot, onStatus = () => {} }) {
+function createServices({ packaged, resourcesPath, userData, devRoot, onStatus = () => {}, onCoreReady = () => {} }) {
   const L = layout({ packaged, resourcesPath, userData, devRoot });
   const children = [];
   const report = (text) => onStatus(text);
@@ -211,9 +211,12 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
     core = createCoreSupervisor({
       ...L.core,
       logFile: path.join(L.logs, 'stella-core.log'),
-      onEvent: (e) => fs.appendFileSync(path.join(L.logs, 'stella-core.log'), `
+      onEvent: (e) => {
+        fs.appendFileSync(path.join(L.logs, 'stella-core.log'), `
 [STELLA] ${new Date().toISOString()} ${JSON.stringify(e)}
-`),
+`);
+        if (e.type === 'ready') onCoreReady();
+      },
     });
     await core.start();
   }
