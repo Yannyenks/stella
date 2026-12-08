@@ -51,6 +51,18 @@ if (Test-Port 11434) {
   Write-Host "  Ollama n'est pas lancé : les modèles locaux seront indisponibles" -ForegroundColor Yellow
 }
 
+# 3 bis. stella-core (arbitre de Constellation) : toutes les actions des agents sur le PC passent par lui
+$coreExe = 'C:\stella-build\target\release\stella-core.exe'
+if (Test-Path '\\.\pipe\stella-core') {
+  Write-Host '  Arbitre stella-core déjà démarré'
+} elseif (Test-Path $coreExe) {
+  $coreData = Join-Path $rt 'core'
+  New-Item -ItemType Directory -Force -Path $coreData | Out-Null
+  Start-Process -FilePath $coreExe -WindowStyle Hidden -ArgumentList @('--data', "`"$coreData`"") `
+    -RedirectStandardOutput (Join-Path $rt 'stella-core.log') -RedirectStandardError (Join-Path $rt 'stella-core-erreurs.log')
+  Write-Host '  Arbitre stella-core prêt' -ForegroundColor Green
+}
+
 # 4. Voix de STELLA (parole et écoute, sur la machine) : facultative, chargée en arrière-plan
 if (Test-Port 8890) {
   Write-Host '  Voix de STELLA déjà démarrée'

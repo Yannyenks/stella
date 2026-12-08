@@ -1,0 +1,13 @@
+{
+  "name": "stella-constellation-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Outils Constellation de STELLA : contrôle du bureau à travers l'arbitre de stella-core",
+  "type": "module",
+  "main": "server.mjs",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

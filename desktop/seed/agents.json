@@ -15,7 +15,8 @@
       "sys__all__sys_mcp_navigateur",
       "sys__all__sys_mcp_bureau",
       "sys__all__sys_mcp_missions",
-      "sys__all__sys_mcp_documents"
+      "sys__all__sys_mcp_documents",
+      "sys__all__sys_mcp_constellation"
     ],
     "tool_kwargs": [],
     "agent_ids": [],
@@ -39,7 +40,8 @@
       "terminal",
       "navigateur",
       "bureau",
-      "documents"
+      "documents",
+      "constellation"
     ]
   },
   {

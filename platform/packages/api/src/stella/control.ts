@@ -52,6 +52,7 @@ export const CONTROLLED_SERVERS: Record<string, ControlAccess> = {
   terminal: 'terminal',
   navigateur: 'navigateur',
   bureau: 'bureau',
+  constellation: 'bureau',
 };
 
 const IDLE_AFTER_MS = 20_000;

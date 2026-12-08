@@ -1,3 +1,4 @@
+const path = require('path');
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
 const {
@@ -17,6 +18,39 @@ const { requireJwtAuth } = require('~/server/middleware');
  */
 const router = express.Router();
 router.use(requireJwtAuth);
+
+/**
+ * Lien avec stella-core (arbitre natif de Constellation), s'il tourne : reprendre la main dans
+ * STELLA fige aussi l'arbitre, et l'arrêt d'urgence de stella-core (Ctrl+Alt+Échap, souris
+ * secouée) fait basculer le Mode contrôle sur « Vous avez la main ».
+ */
+let core = null;
+try {
+  const { createCoreClient } = require(path.resolve(__dirname, '../../../../stella-core/clients/node/core-client.js'));
+  core = createCoreClient({ timeoutMs: 3000 });
+} catch (error) {
+  logger.info(`[STELLA] stella-core non disponible : ${error.message}`);
+}
+
+function followCore() {
+  if (!core || process.env.NODE_ENV === 'test') return;
+  core
+    .events((event) => {
+      if (event.kind === 'emergency_stop') {
+        takeoverAllActive();
+        logger.info('[STELLA] arrêt d’urgence de stella-core : l’utilisateur a la main');
+      }
+    })
+    .catch(() => setTimeout(followCore, 5000).unref());
+}
+followCore();
+
+/** Répercute une commande du Mode contrôle sur stella-core (sans bloquer la réponse). */
+function mirrorToCore(command) {
+  if (!core) return;
+  const call = command === 'takeover' || command === 'pause' ? core.emergencyStop('dashboard') : core.resume();
+  call.catch(() => undefined);
+}
 
 let lastEscape = 0;
 if (process.env.NODE_ENV !== 'test') {
@@ -72,7 +106,9 @@ router.post('/control/:command', (req, res) => {
   if (!['pause', 'resume', 'takeover', 'handback'].includes(command)) {
     return res.status(400).json({ message: 'Commande inconnue.' });
   }
-  res.json(applyControlCommand(req.user.id, command));
+  const state = applyControlCommand(req.user.id, command);
+  mirrorToCore(command);
+  res.json(state);
 });
 
 router.put('/control/access', (req, res) => {

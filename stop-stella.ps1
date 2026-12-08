@@ -20,6 +20,12 @@ if ($voice) {
   Write-Host '  Voix arrêtée'
 }
 
+# 1 ter. stella-core
+if (Get-Process stella-core -ErrorAction SilentlyContinue) {
+  Stop-Process -Name stella-core -Force
+  Write-Host '  Arbitre stella-core arrêté'
+}
+
 # 2. MongoDB : arrêt propre via la commande shutdown (vide les journaux sur disque)
 if (Get-Process mongod -ErrorAction SilentlyContinue) {
   Push-Location $app

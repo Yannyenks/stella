@@ -132,7 +132,8 @@ step('stella-core (arbitre, journal, pilotes)', () => {
   fs.mkdirSync(out, { recursive: true });
   fs.copyFileSync(binary, path.join(out, exe));
   copy(path.join(root, 'stella-core', 'proto'), path.join(out, 'proto'));
-  copy(path.join(root, 'stella-core', 'clients', 'node'), path.join(out, 'clients', 'node'));
+  // Client Node et serveur d'outils Constellation (avec leurs dépendances).
+  copy(path.join(root, 'stella-core', 'clients'), path.join(out, 'clients'));
 });
 
 step('outils de Stella (fichiers, terminal, navigateur, missions, documents)', () => {
