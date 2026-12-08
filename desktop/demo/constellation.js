@@ -83,7 +83,8 @@ async function orion() {
   const excel = 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE';
   if (!fs.existsSync(excel)) return console.log('✗ orion  Excel introuvable');
   const book = path.join(work, 'ventes-orion.csv');
-  fs.writeFileSync(book, 'Région;Ventes (FCFA)\nDouala;\nYaoundé;\nBafoussam;\n', 'utf8');
+  // BOM UTF-8 et virgules : lu correctement par Excel quelle que soit la langue de Windows.
+  fs.writeFileSync(book, '﻿Région,Ventes (FCFA)\nDouala,\nYaoundé,\nBafoussam,\n', 'utf8');
   spawn(excel, [book], { detached: true, stdio: 'ignore' }).unref();
   const win = await waitWindow((w) => w.app === 'excel.exe' && w.title.includes('ventes-orion'), 60000);
   if (!win) return console.log('✗ orion  Excel introuvable');
