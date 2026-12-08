@@ -1,0 +1,22 @@
+{
+  "name": "stella-documents",
+  "version": "0.1.0",
+  "private": true,
+  "description": "STELLA — index des documents de la machine (serveur MCP, PostgreSQL)",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/index.test.mjs",
+    "scan": "node cli.mjs scan"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "fflate": "0.8.3",
+    "mammoth": "1.11.0",
+    "pdfjs-dist": "5.5.207",
+    "pg": "8.23.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,13 @@
+<!-- @dsCard group="Missions" height=72 subtitle="Les six états du moteur de missions" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>STELLA — aperçu</title></head>
+<body class="st-root">
+<div id="root" class="st-row"></div>
+<script>
+  var S = window.Stella, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null,
+    ['planifiee','en_cours','bloquee','reussie','echouee','annulee'].map(function (s) { return h(S.StatusBadge, { key: s, status: s }); })));
+</script>
+</body>
+</html>

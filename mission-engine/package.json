@@ -1,0 +1,17 @@
+{
+  "name": "stella-mission-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "STELLA — moteur de missions (serveur MCP, stockage PostgreSQL)",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "test": "node --test test/store.test.mjs"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  }
+}

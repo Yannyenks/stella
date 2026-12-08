@@ -1,0 +1,13 @@
+<!-- @dsCard group="Contrôle" height=330 subtitle="Action en attente de validation" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>STELLA — aperçu</title></head>
+<body class="st-root">
+<div id="root" style="max-width:640px"></div>
+<script>
+  var S = window.Stella, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(
+    h(S.ApprovalPrompt, { title: 'Exécuter un script Python', tool: 'terminal · start_process', args: 'python generer_bilan.py --source ventes.csv --sortie bilan-decembre-2026.docx', consequence: 'Crée un fichier Word dans workspace/bilan. Aucun fichier existant n’est modifié.' }));
+</script>
+</body>
+</html>

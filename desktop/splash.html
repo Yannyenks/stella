@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'">
+<title>STELLA</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: grid; place-items: center; overflow: hidden; user-select: none; -webkit-app-region: drag;
+    background: radial-gradient(120% 90% at 85% 10%, #3b0a8f 0%, #1c0b3d 45%, #0e0720 100%);
+    color: #efe9ff; font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+  }
+  .box { text-align: center; }
+  img { width: 64px; height: auto; display: block; margin: 0 auto 14px; }
+  h1 { margin: 0; font: 600 34px/1 Outfit, 'Segoe UI', sans-serif; letter-spacing: -0.02em; }
+  p { margin: 8px 0 22px; font-size: 13px; color: #a99cc8; }
+  .bar { width: 220px; height: 3px; margin: 0 auto; border-radius: 3px; background: #30234f; overflow: hidden; }
+  .bar i { display: block; width: 40%; height: 100%; border-radius: 3px; background: #a978ff; animation: go 1.4s ease-in-out infinite; }
+  #statut { margin-top: 14px; font-size: 12.5px; color: #cbbfec; min-height: 1.2em; }
+  @keyframes go { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @media (prefers-reduced-motion: reduce) { .bar i { animation: none; width: 100%; opacity: .6; } }
+</style>
+</head>
+<body>
+  <div class="box">
+    <img src="build/icon.png" alt="">
+    <h1>STELLA</h1>
+    <p>Votre collaborateur IA</p>
+    <div class="bar"><i></i></div>
+    <div id="statut" aria-live="polite">Démarrage…</div>
+  </div>
+  <script src="splash.js"></script>
+</body>
+</html>

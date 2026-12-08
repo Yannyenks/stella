@@ -1,0 +1,10 @@
+STELLA
+Copyright (c) 2026 Axe Holding. Tous droits réservés.
+
+STELLA est la propriété d'Axe Holding. Les ajouts et modifications réalisés pour STELLA
+(notamment le stockage PostgreSQL, la configuration, l'identité visuelle, les agents et
+scripts) appartiennent à Axe Holding et ne sont pas concédés sous licence libre.
+
+STELLA est dérivé de LibreChat, distribué sous licence MIT. Conformément à cette licence,
+la mention de copyright et le texte de licence d'origine sont conservés dans le fichier LICENSE,
+qui s'applique uniquement au code d'origine de LibreChat.

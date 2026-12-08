@@ -1,0 +1,16 @@
+<!-- @dsCard group="Actions" height=80 subtitle="Quatre variantes, une seule principale par zone" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>STELLA — aperçu</title></head>
+<body class="st-root">
+<div id="root" class="st-row"></div>
+<script>
+  var S = window.Stella, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null,
+    h(S.Button, { variant: 'primary' }, 'Lancer la mission'),
+    h(S.Button, { variant: 'secondary' }, 'Voir le plan'),
+    h(S.Button, { variant: 'quiet' }, 'Plus tard'),
+    h(S.Button, { variant: 'danger' }, 'Annuler la mission')));
+</script>
+</body>
+</html>

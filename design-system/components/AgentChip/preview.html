@@ -1,0 +1,16 @@
+<!-- @dsCard group="Agents" height=72 subtitle="STELLA et l’équipe de spécialistes" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>STELLA — aperçu</title></head>
+<body class="st-root">
+<div id="root" class="st-row"></div>
+<script>
+  var S = window.Stella, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null,
+    h(S.AgentChip, { name: 'STELLA', model: 'opus-5.5', active: true }),
+    h(S.AgentChip, { name: 'Comptable', model: 'sonnet-5.5' }),
+    h(S.AgentChip, { name: 'Développeur', model: 'opus-5.5' }),
+    h(S.AgentChip, { name: 'Analyste', model: 'sonnet-5.5' })));
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!-- @dsCard group="Missions" height=260 subtitle="Plan d’une mission en cours" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>STELLA — aperçu</title></head>
+<body class="st-root">
+<div id="root" class="st-stack" style="max-width:720px"></div>
+<script>
+  var S = window.Stella, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null,
+    h(S.MissionStep, { position: 1, title: 'Collecter les ventes de décembre', agent: 'Analyste', status: 'reussie', proof: 'ventes.csv relu : 42 lignes, 0 doublon' }),
+    h(S.MissionStep, { position: 2, title: 'Calculer HT, TVA 19,25 % et TTC', agent: 'Comptable', status: 'en_cours', attempts: 2 }),
+    h(S.MissionStep, { position: 3, title: 'Rédiger le rapport Word', agent: 'STELLA', status: 'planifiee' })));
+</script>
+</body>
+</html>

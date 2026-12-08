@@ -1,0 +1,29 @@
+# Dépendances et fabrication
+node_modules/
+dist/
+desktop/stage/
+**/__pycache__/
+*.tsbuildinfo
+
+# Données et binaires locaux (bases, modèles, outils téléchargés)
+.runtime/
+voice/cache/
+voice/voix/*.wav
+voice/voix/*.mp3
+workspace/
+navigateur/
+
+# Secrets : jamais dans Git
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+stella.env
+
+# Journaux et fichiers temporaires
+*.log
+install-test-dir.txt
+desktop/test-*.js

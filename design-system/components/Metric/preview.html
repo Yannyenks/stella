@@ -1,0 +1,15 @@
+<!-- @dsCard group="Compte" height=170 subtitle="Crédits et consommation" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>STELLA — aperçu</title></head>
+<body class="st-root">
+<div id="root" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;max-width:720px"></div>
+<script>
+  var S = window.Stella, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null,
+    h(S.Metric, { label: 'Crédits restants', value: '18,40', unit: '$', ratio: 0.61, note: 'Renouvellement le 1er janvier' }),
+    h(S.Metric, { label: 'Crédits restants', value: '3,10', unit: '$', ratio: 0.1, note: 'Moins de 15 % : rechargez pour continuer' }),
+    h(S.Metric, { label: 'Coût de la mission', value: '0,84', unit: '$', note: '3 étapes · 2 spécialistes' })));
+</script>
+</body>
+</html>
