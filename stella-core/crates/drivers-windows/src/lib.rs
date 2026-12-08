@@ -20,6 +20,8 @@ pub mod input;
 #[cfg(windows)]
 pub mod office;
 #[cfg(windows)]
+pub mod perception;
+#[cfg(windows)]
 pub mod uia;
 #[cfg(windows)]
 mod util;
@@ -36,7 +38,7 @@ pub fn windows_drivers(on_emergency: std::sync::Arc<dyn Fn(&'static str) + Send 
     let fake = stella_drivers::fake::FakeDrivers::default();
     Ok(stella_drivers::Drivers {
         input: Box::new(input),
-        accessibility: Box::new(uia::WindowsAccessibility),
+        accessibility: Box::new(uia::WindowsAccessibility::default()),
         // Écrans invisibles logiciels et capture par fenêtre (phase 2, étape A).
         display: Box::new(display::SoftwareDisplays::default()),
         capture: Box::new(capture::WindowsCapture::default()),

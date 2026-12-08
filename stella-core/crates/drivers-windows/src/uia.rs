@@ -181,7 +181,11 @@ fn node(walker: &IUIAutomationTreeWalker, element: &IUIAutomationElement, depth:
     AccessibleNode { role: role.into(), name, value: read_value(element), bounds, children }
 }
 
-pub struct WindowsAccessibility;
+#[derive(Default)]
+pub struct WindowsAccessibility {
+    /// Capture propre à la perception (vision en dernier recours), avec sa mémoire des images.
+    vision: crate::capture::WindowsCapture,
+}
 
 impl AccessibilityDriver for WindowsAccessibility {
     fn tree(&self, window: u64, max_depth: u32) -> DriverResult<AccessibleNode> {
@@ -189,6 +193,10 @@ impl AccessibilityDriver for WindowsAccessibility {
         let root = unsafe { auto.ElementFromHandle(hwnd(window)) }.map_err(|_| DriverError::NotFound(format!("fenêtre {window}")))?;
         let walker = unsafe { auto.ControlViewWalker() }.map_err(sys)?;
         Ok(node(&walker, &root, max_depth.min(12)))
+    }
+
+    fn perceive(&self, window: u64, hints: &std::collections::BTreeMap<String, String>) -> DriverResult<stella_drivers::Perception> {
+        crate::perception::perceive(self, &self.vision, window, hints)
     }
 
     fn windows(&self) -> DriverResult<Vec<WindowInfo>> {

@@ -174,6 +174,36 @@ pub fn perform(op: &str, target: &Target, args: &BTreeMap<String, String>) -> Dr
     Ok((value, point))
 }
 
+/// Éléments interactifs et titres de la page : (rôle, nom, valeur).
+pub fn elements(target: &Target, args: &BTreeMap<String, String>) -> DriverResult<Vec<(String, String, Option<String>)>> {
+    let port = port(args);
+    let hint = target.path.clone().unwrap_or_default();
+    let body = r#"
+      const out = [];
+      const nameOf = (el) => (el.getAttribute('aria-label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent)
+        || el.closest('label')?.textContent || el.getAttribute('placeholder') || el.getAttribute('name') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      for (const el of document.querySelectorAll('h1, h2, h3, input, textarea, select, button, a[href], [role=button], [role=link], [contenteditable=true]')) {
+        if (out.length >= 150) break;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        const role = el.matches('h1,h2,h3') ? 'text' : el.matches('button,[role=button],input[type=submit]') ? 'button'
+          : el.matches('a,[role=link]') ? 'hyperlink' : el.matches('select') ? 'combobox' : 'edit';
+        const value = el.matches('input,textarea,select') ? String(el.value ?? '').slice(0, 200) : null;
+        out.push([role, nameOf(el), value]);
+      }
+      return out;"#;
+    let value = evaluate(port, &hint, &format!("(() => {{ {body} }})()"))?;
+    Ok(value
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| Some((r[0].as_str()?.to_string(), r[1].as_str().unwrap_or("").to_string(), r[2].as_str().map(str::to_string))))
+                .filter(|(_, name, value)| !name.is_empty() || value.is_some())
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 /// Vrai si l'action vise un navigateur piloté par CDP.
 pub fn handles(target: &Target, level: stella_types::Level) -> bool {
     level == stella_types::Level::Api

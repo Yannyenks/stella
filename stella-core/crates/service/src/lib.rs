@@ -29,6 +29,7 @@ use pb::arbiter_server::{Arbiter as ArbiterApi, ArbiterServer};
 use pb::control_server::{Control as ControlApi, ControlServer};
 use pb::desktop_server::{Desktop as DesktopApi, DesktopServer};
 use pb::display_server::{Display as DisplayApi, DisplayServer};
+use pb::mind_server::{Mind as MindApi, MindServer};
 use pb::health_server::{Health as HealthApi, HealthServer};
 use pb::journal_server::{Journal as JournalApi, JournalServer};
 
@@ -44,6 +45,9 @@ pub struct Core {
     started: Instant,
     /// Activité de chaque agent (fenêtres touchées, dernière intention) pour le mur d'écrans.
     agents: Mutex<std::collections::BTreeMap<String, AgentActivity>>,
+    /// Places des agents (ordonnanceur) et empreintes des dernières perceptions.
+    scheduler: Mutex<stella_scheduler::Scheduler>,
+    perceived: Mutex<std::collections::HashMap<u64, u64>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -80,6 +84,8 @@ impl Core {
             events,
             started: Instant::now(),
             agents: Mutex::new(Default::default()),
+            scheduler: Mutex::new(stella_scheduler::Scheduler::for_this_machine()),
+            perceived: Mutex::new(Default::default()),
         })
     }
 
@@ -139,7 +145,11 @@ impl Core {
                 Err(e) => warn!(agent = %action.agent, error = %e, "état avant action illisible : inverse de l'agent conservé"),
             }
         }
-        let decision = {
+        // Ordonnanceur : un agent sans place attend son tour au lieu de saturer le PC.
+        let slot = lock(&self.scheduler)?.acquire(&action.agent, Instant::now());
+        let decision = if let stella_scheduler::SlotState::Queued { position } = slot {
+            Decision::Deny { reason: format!("En file d'attente (position {position}) : le PC a atteint son nombre d'agents simultanés. Réessayez dans quelques secondes.") }
+        } else {
             if let Some(source) = &self.drivers.human {
                 let snap = source.snapshot();
                 let mut human = lock(&self.human)?;
@@ -174,14 +184,36 @@ impl Core {
                         if let Some((x, y)) = o.point {
                             point = Some((x, y));
                         }
-                        (ActionStatus::Executed, String::new())
+                        // Effet attendu déclaré par l'agent : constaté par une relecture, sinon échec.
+                        match action.args.get("expect").filter(|e| !e.is_empty()) {
+                            Some(expect) => {
+                                let mut probe = action.clone();
+                                probe.op = "read".into();
+                                let seen = self.drivers.input.inject(&probe, *method).ok().and_then(|r| r.observed).unwrap_or_default();
+                                reply.observed = seen.clone();
+                                if seen.contains(expect.as_str()) {
+                                    (ActionStatus::Executed, String::new())
+                                } else {
+                                    (ActionStatus::Failed, format!("effet attendu non constaté (attendu « {expect} », lu « {seen} »)"))
+                                }
+                            }
+                            None => (ActionStatus::Executed, String::new()),
+                        }
                     }
                     Err(e) => (ActionStatus::Failed, e.to_string()),
                 };
-                lock(&self.journal)?.record(&action_id, status, &detail).map_err(|e| Status::internal(e.to_string()))?;
-                reply.status = status.as_str().into();
-                reply.reason = detail;
+                return self.finish_with_point(action, reply, action_id, status, detail, point);
             }
+        }
+        self.finish_with_point(action, reply, action_id, ActionStatus::Refused, String::new(), None)
+    }
+
+    /// Statut au journal, suivi de l'agent, événement diffusé.
+    fn finish_with_point(&self, action: Action, mut reply: pb::SubmitReply, action_id: String, status: ActionStatus, detail: String, point: Option<(i32, i32)>) -> Result<pb::SubmitReply, Status> {
+        if status != ActionStatus::Refused {
+            lock(&self.journal)?.record(&action_id, status, &detail).map_err(|e| Status::internal(e.to_string()))?;
+            reply.status = status.as_str().into();
+            reply.reason = detail;
         }
         info!(agent = %action.agent, op = %action.op, decision = %reply.decision, status = %reply.status, "action");
         if let Ok(mut agents) = self.agents.lock() {
@@ -451,6 +483,91 @@ impl DisplayApi for Service {
     }
 }
 
+fn fingerprint(data: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in data.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn slots_reply(core: &Core) -> Result<pb::SlotStatus, Status> {
+    let status = lock(&core.scheduler)?.status(Instant::now());
+    Ok(pb::SlotStatus { status_json: serde_json::to_string(&status).unwrap_or_default() })
+}
+
+#[tonic::async_trait]
+impl MindApi for Service {
+    /// Routeur de perception, avec capture sur changement : une fenêtre identique à la dernière
+    /// perception n'est pas renvoyée (aucun coût pour le modèle).
+    async fn perceive(&self, request: Request<pb::PerceiveRequest>) -> Result<Response<pb::PerceiveReply>, Status> {
+        let req = request.into_inner();
+        let hints: std::collections::BTreeMap<String, String> =
+            if req.hints_json.is_empty() { Default::default() } else { serde_json::from_str(&req.hints_json).map_err(|e| Status::invalid_argument(format!("indices invalides : {e}")))? };
+        let full = hints.contains_key("full");
+        let core = self.0.clone();
+        let window = req.window;
+        let perception = tokio::task::spawn_blocking(move || core.drivers.accessibility.perceive(window, &hints))
+            .await
+            .map_err(|_| Status::internal("perception interrompue"))?
+            .map_err(|e| Status::not_found(e.to_string()))?;
+        let elements_json = serde_json::to_string(&perception.elements).unwrap_or_else(|_| "[]".into());
+        let print = if perception.level == "vision" {
+            // L'image elle-même a déjà sa capture sur changement : vide si identique.
+            if perception.image.is_empty() { 0 } else { fingerprint(&format!("{}", perception.image.len())) ^ now_ms() as u64 }
+        } else {
+            fingerprint(&elements_json)
+        };
+        let unchanged = {
+            let mut seen = lock(&self.0.perceived)?;
+            let same = !full && (print == 0 || seen.get(&window) == Some(&print));
+            seen.insert(window, print);
+            same
+        };
+        Ok(Response::new(pb::PerceiveReply {
+            level: perception.level.clone(),
+            unchanged,
+            elements_json: if unchanged { String::new() } else { elements_json },
+            jpeg: if unchanged { Vec::new() } else { perception.image },
+            grid_json: serde_json::to_string(&perception.grid).unwrap_or_default(),
+        }))
+    }
+
+    async fn remember(&self, request: Request<pb::MemoryRequest>) -> Result<Response<pb::Empty>, Status> {
+        let req = request.into_inner();
+        let steps: serde_json::Value = serde_json::from_str(&req.steps_json).map_err(|e| Status::invalid_argument(format!("étapes invalides : {e}")))?;
+        lock(&self.0.journal)?.remember(&req.app, &req.intent, &steps, &req.agent).map_err(|e| Status::internal(e.to_string()))?;
+        info!(app = %req.app, intent = %req.intent, agent = %req.agent, "chemin mémorisé");
+        Ok(Response::new(pb::Empty {}))
+    }
+
+    async fn recall(&self, request: Request<pb::MemoryQuery>) -> Result<Response<pb::MemoryReply>, Status> {
+        let req = request.into_inner();
+        let found = lock(&self.0.journal)?.recall(&req.app, &req.intent).map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(match found {
+            Some(m) => pb::MemoryReply {
+                found: true,
+                intent: m.intent,
+                steps_json: m.steps.to_string(),
+                hits: m.hits,
+                learned_by: m.learned_by,
+            },
+            None => pb::MemoryReply::default(),
+        }))
+    }
+
+    async fn slots(&self, _: Request<pb::Empty>) -> Result<Response<pb::SlotStatus>, Status> {
+        Ok(Response::new(slots_reply(&self.0)?))
+    }
+
+    async fn release_slot(&self, request: Request<pb::AgentId>) -> Result<Response<pb::SlotStatus>, Status> {
+        let agent = request.into_inner().agent;
+        lock(&self.0.scheduler)?.release(&agent, Instant::now());
+        Ok(Response::new(slots_reply(&self.0)?))
+    }
+}
+
 #[tonic::async_trait]
 impl HealthApi for Service {
     async fn check(&self, _: Request<pb::Empty>) -> Result<Response<pb::HealthReply>, Status> {
@@ -471,5 +588,6 @@ pub fn router(core: Arc<Core>) -> tonic::transport::server::Router {
         .add_service(JournalServer::new(Service(core.clone())))
         .add_service(DesktopServer::new(Service(core.clone())))
         .add_service(DisplayServer::new(Service(core.clone())))
+        .add_service(MindServer::new(Service(core.clone())))
         .add_service(HealthServer::new(Service(core)))
 }

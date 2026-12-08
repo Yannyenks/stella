@@ -109,6 +109,35 @@ pub fn perform(op: &str, target: &Target, args: &BTreeMap<String, String>) -> Dr
     }
 }
 
+/// Cellules non vides de la feuille active d'un classeur : (adresse, texte affiché).
+pub fn used_cells(book_hint: &str, max: usize) -> DriverResult<Vec<(String, String)>> {
+    let book = workbook(&excel()?, book_hint)?;
+    let sheet = get(&book, "ActiveSheet", &[])?;
+    let used = get(&sheet, "UsedRange", &[])?;
+    let rows = get(&used, "Rows", &[])?;
+    let cols = get(&used, "Columns", &[])?;
+    let n_rows = i32::try_from(&call(&rows, "Count", DISPATCH_PROPERTYGET, &[])?).unwrap_or(0);
+    let n_cols = i32::try_from(&call(&cols, "Count", DISPATCH_PROPERTYGET, &[])?).unwrap_or(0);
+    let mut out = Vec::new();
+    'rows: for r in 1..=n_rows {
+        for c in 1..=n_cols {
+            let cell = get(&used, "Cells", &[VARIANT::from(r), VARIANT::from(c)])?;
+            let text = read(&cell)?;
+            if text.is_empty() {
+                continue;
+            }
+            let address = BSTR::try_from(&call(&cell, "Address", DISPATCH_PROPERTYGET, &[VARIANT::from(false), VARIANT::from(false)])?)
+                .map(|b| b.to_string())
+                .unwrap_or_default();
+            out.push((address, text));
+            if out.len() >= max {
+                break 'rows;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Contenu exact (formule ou valeur) avant modification, pour l'inverse.
 pub fn before(target: &Target) -> DriverResult<String> {
     let v = call(&range(target)?, "Formula", DISPATCH_PROPERTYGET, &[])?;

@@ -17,6 +17,7 @@ stella-types.workspace = true
 stella-arbiter.workspace = true
 stella-journal.workspace = true
 stella-drivers.workspace = true
+stella-scheduler.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true

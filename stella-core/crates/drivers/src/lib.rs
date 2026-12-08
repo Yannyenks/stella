@@ -68,6 +68,72 @@ pub trait AccessibilityDriver: Send + Sync {
     fn tree(&self, window: u64, max_depth: u32) -> DriverResult<AccessibleNode>;
     /// Fenêtres de premier niveau visibles (perception, lecture seule).
     fn windows(&self) -> DriverResult<Vec<WindowInfo>>;
+    /// Vue la moins coûteuse d'une fenêtre (routeur de perception) : API de l'application,
+    /// puis arbre d'accessibilité, puis image en dernier recours.
+    fn perceive(&self, window: u64, hints: &std::collections::BTreeMap<String, String>) -> DriverResult<Perception> {
+        let _ = hints;
+        let tree = self.tree(window, 10)?;
+        Ok(Perception::from_tree(&tree))
+    }
+}
+
+/// Élément perçu, numéroté pour que le modèle puisse le désigner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PerceivedElement {
+    pub index: usize,
+    pub role: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+/// Résultat du routeur de perception.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Perception {
+    /// « api », « accessibility » ou « vision ».
+    pub level: String,
+    pub elements: Vec<PerceivedElement>,
+    /// Image (JPEG) seulement au niveau « vision ».
+    #[serde(skip)]
+    pub image: Vec<u8>,
+    /// Vision : quadrillage numéroté (case → x, y, largeur, hauteur à l'écran).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub grid: Vec<(usize, i32, i32, i32, i32)>,
+}
+
+const USEFUL_ROLES: &[&str] = &[
+    "button", "edit", "document", "checkbox", "combobox", "list_item", "menu_item", "hyperlink", "tab_item", "text", "data_item",
+];
+
+impl Perception {
+    /// Arbre d'accessibilité réduit aux éléments utiles (nommés ou porteurs d'une valeur).
+    pub fn from_tree(tree: &AccessibleNode) -> Self {
+        fn walk(node: &AccessibleNode, out: &mut Vec<PerceivedElement>) {
+            if out.len() >= 300 {
+                return;
+            }
+            let has_text = !node.name.trim().is_empty() || node.value.as_deref().is_some_and(|v| !v.is_empty());
+            if has_text && USEFUL_ROLES.contains(&node.role.as_str()) {
+                out.push(PerceivedElement {
+                    index: out.len() + 1,
+                    role: node.role.clone(),
+                    name: node.name.clone(),
+                    value: node.value.clone().map(|v| v.chars().take(200).collect()),
+                });
+            }
+            for child in &node.children {
+                walk(child, out);
+            }
+        }
+        let mut elements = Vec::new();
+        walk(tree, &mut elements);
+        Perception { level: "accessibility".into(), elements, ..Default::default() }
+    }
+
+    /// Assez d'éléments pour agir sans image ?
+    pub fn is_usable(&self) -> bool {
+        self.elements.len() >= 2
+    }
 }
 
 /// Description d'un écran.

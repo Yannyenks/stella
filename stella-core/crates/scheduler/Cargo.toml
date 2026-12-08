@@ -1,0 +1,10 @@
+[package]
+name = "stella-scheduler"
+description = "Ordonnanceur multi-agents : places limitées selon la mémoire du PC, file d'attente, quotas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+sysinfo = { version = "0.32", default-features = false, features = ["system"] }

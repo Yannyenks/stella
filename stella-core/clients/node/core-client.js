@@ -142,6 +142,25 @@ function createCoreClient({ address = DEFAULT_ADDRESS, tcp, timeoutMs = 5000 } =
     capture: (window, maxWidth = 640) => call('Display', 'Capture', 'CaptureRequest', 'FrameReply', { window, maxWidth }),
     /** Agents actifs, leurs fenêtres et leur dernière intention. */
     agents: () => call('Display', 'Agents', 'Empty', 'AgentList').then((r) => JSON.parse(r.agentsJson || '[]')),
+    /** Vue la moins coûteuse d'une fenêtre ; `unchanged` si rien n'a bougé depuis la dernière. */
+    perceive: (window, hints = {}) =>
+      call('Mind', 'Perceive', 'PerceiveRequest', 'PerceiveReply', { window, hintsJson: JSON.stringify(hints) }).then((r) => ({
+        level: r.level,
+        unchanged: r.unchanged,
+        elements: r.elementsJson ? JSON.parse(r.elementsJson) : [],
+        jpeg: r.jpeg,
+        grid: r.gridJson ? JSON.parse(r.gridJson) : [],
+      })),
+    /** Mémoire d'interface : enregistrer et retrouver le chemin d'une intention dans un logiciel. */
+    remember: ({ app, intent, steps, agent }) =>
+      call('Mind', 'Remember', 'MemoryRequest', 'Empty', { app, intent, stepsJson: JSON.stringify(steps), agent }),
+    recall: (app, intent) =>
+      call('Mind', 'Recall', 'MemoryQuery', 'MemoryReply', { app, intent }).then((r) =>
+        r.found ? { intent: r.intent, steps: JSON.parse(r.stepsJson), hits: r.hits, learnedBy: r.learnedBy } : null,
+      ),
+    /** Places des agents (ordonnanceur). */
+    slots: () => call('Mind', 'Slots', 'Empty', 'SlotStatus').then((r) => JSON.parse(r.statusJson)),
+    releaseSlot: (agent) => call('Mind', 'ReleaseSlot', 'AgentId', 'SlotStatus', { agent }).then((r) => JSON.parse(r.statusJson)),
     close: () => session?.close(),
   };
 }

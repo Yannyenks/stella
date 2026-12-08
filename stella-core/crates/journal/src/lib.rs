@@ -46,6 +46,16 @@ CREATE TABLE IF NOT EXISTS action_events (
 );
 CREATE INDEX IF NOT EXISTS action_events_action ON action_events (action_id, seq);
 CREATE INDEX IF NOT EXISTS actions_at ON actions (at_ms);
+CREATE TABLE IF NOT EXISTS ui_memory (
+  app TEXT NOT NULL,
+  intent_key TEXT NOT NULL,
+  intent TEXT NOT NULL,
+  steps_json TEXT NOT NULL,
+  hits INTEGER NOT NULL DEFAULT 0,
+  learned_by TEXT NOT NULL,
+  updated_ms INTEGER NOT NULL,
+  PRIMARY KEY (app, intent_key)
+);
 CREATE TRIGGER IF NOT EXISTS actions_no_update BEFORE UPDATE ON actions
   BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
 CREATE TRIGGER IF NOT EXISTS actions_no_delete BEFORE DELETE ON actions
@@ -78,6 +88,40 @@ pub struct RewindStep {
 
 pub struct Journal {
     db: Connection,
+}
+
+/// Chemin appris dans un logiciel : la suite d'éléments qui a réalisé une intention.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct UiMemory {
+    pub app: String,
+    pub intent: String,
+    pub steps: serde_json::Value,
+    pub hits: i64,
+    pub learned_by: String,
+}
+
+/// Clé d'intention normalisée : minuscules, sans accents ni ponctuation, mots triés.
+/// « Enregistrer le fichier » et « enregistrer fichier » donnent des clés proches.
+pub fn intent_key(intent: &str) -> String {
+    const STOP: &[&str] = &["le", "la", "les", "un", "une", "des", "de", "du", "d", "l", "au", "aux", "et", "a", "je", "j", "sur", "dans", "the", "a", "an", "to"];
+    let folded: String = intent
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect();
+    let mut words: Vec<&str> = folded.split_whitespace().filter(|w| !STOP.contains(w)).collect();
+    words.sort_unstable();
+    words.dedup();
+    words.join(" ")
 }
 
 pub fn now_ms() -> i64 {
@@ -173,6 +217,41 @@ impl Journal {
         Ok(out)
     }
 
+    /// Enregistre (ou met à jour) le chemin qui a réalisé `intent` dans `app`.
+    pub fn remember(&mut self, app: &str, intent: &str, steps: &serde_json::Value, agent: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO ui_memory (app, intent_key, intent, steps_json, hits, learned_by, updated_ms)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)
+             ON CONFLICT (app, intent_key) DO UPDATE SET steps_json = excluded.steps_json, intent = excluded.intent,
+               learned_by = excluded.learned_by, updated_ms = excluded.updated_ms",
+            params![app.to_lowercase(), intent_key(intent), intent, serde_json::to_string(steps)?, agent, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Chemin connu pour `intent` dans `app` : clé exacte, sinon la plus proche (mots communs).
+    pub fn recall(&mut self, app: &str, intent: &str) -> Result<Option<UiMemory>> {
+        let key = intent_key(intent);
+        let wanted: std::collections::BTreeSet<&str> = key.split(' ').filter(|w| !w.is_empty()).collect();
+        let mut stmt = self.db.prepare("SELECT intent_key, intent, steps_json, hits, learned_by FROM ui_memory WHERE app = ?1")?;
+        let rows = stmt.query_map([app.to_lowercase()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?)))?;
+        let mut best: Option<(f64, String, String, String, i64, String)> = None;
+        for row in rows {
+            let (k, intent, steps, hits, by) = row?;
+            let have: std::collections::BTreeSet<&str> = k.split(' ').filter(|w| !w.is_empty()).collect();
+            let common = wanted.intersection(&have).count() as f64;
+            let union = wanted.union(&have).count().max(1) as f64;
+            let score = common / union;
+            if score >= 0.6 && best.as_ref().map_or(true, |b| score > b.0) {
+                best = Some((score, k, intent, steps, hits, by));
+            }
+        }
+        drop(stmt);
+        let Some((_, k, intent, steps, hits, by)) = best else { return Ok(None) };
+        self.db.execute("UPDATE ui_memory SET hits = hits + 1 WHERE app = ?1 AND intent_key = ?2", params![app.to_lowercase(), k])?;
+        Ok(Some(UiMemory { app: app.to_lowercase(), intent, steps: serde_json::from_str(&steps)?, hits: hits + 1, learned_by: by }))
+    }
+
     /// Opérations inverses des actions exécutées depuis `since_ms`, de la plus récente à la plus
     /// ancienne, pour un agent ou pour tous. Les actions non réversibles sont signalées à part.
     pub fn rewind_plan(&self, agent: Option<&str>, since_ms: i64) -> Result<(Vec<RewindStep>, Vec<String>)> {
@@ -264,6 +343,19 @@ mod tests {
         assert_eq!(irr, [id]);
         let (nova, _) = j.rewind_plan(Some("nova"), 0).unwrap();
         assert_eq!(nova.len(), 2);
+    }
+
+    #[test]
+    fn memoire_d_interface_partagee_entre_agents() {
+        let mut j = Journal::open_in_memory().unwrap();
+        let steps = serde_json::json!([{ "role": "menu_item", "name": "Fichier" }, { "role": "menu_item", "name": "Enregistrer sous" }]);
+        j.remember("EXCEL.EXE", "Enregistrer le classeur sous un autre nom", &steps, "orion").unwrap();
+        let found = j.recall("excel.exe", "enregistrer classeur sous autre nom").unwrap().expect("chemin retrouvé");
+        assert_eq!(found.steps, steps);
+        assert_eq!(found.learned_by, "orion");
+        assert_eq!(found.hits, 1);
+        assert!(j.recall("excel.exe", "imprimer").unwrap().is_none());
+        assert!(j.recall("winword.exe", "enregistrer classeur sous autre nom").unwrap().is_none());
     }
 
     #[test]

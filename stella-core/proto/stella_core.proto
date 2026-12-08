@@ -162,6 +162,56 @@ service Display {
   rpc Agents(Empty) returns (AgentList);
 }
 
+// ── Orchestration (phase 3) : perception, mémoire d'interface, places des agents ──
+message PerceiveRequest {
+  uint64 window = 1;
+  string hints_json = 2;    // { "cdp_port": "9300", "page": "devis", "force": "vision" }
+}
+
+message PerceiveReply {
+  string level = 1;         // api | accessibility | vision
+  bool unchanged = 2;       // rien n'a changé depuis la dernière perception de cette fenêtre
+  string elements_json = 3; // [{ index, role, name, value }]
+  bytes jpeg = 4;           // vision seulement
+  string grid_json = 5;     // vision : [[case, x, y, largeur, hauteur]]
+}
+
+message MemoryRequest {
+  string app = 1;
+  string intent = 2;
+  string steps_json = 3;
+  string agent = 4;
+}
+
+message MemoryQuery {
+  string app = 1;
+  string intent = 2;
+}
+
+message MemoryReply {
+  bool found = 1;
+  string intent = 2;
+  string steps_json = 3;
+  int64 hits = 4;
+  string learned_by = 5;
+}
+
+message AgentId {
+  string agent = 1;
+}
+
+message SlotStatus {
+  string status_json = 1;   // { slots, active: [...], queue: [...] }
+}
+
+service Mind {
+  rpc Perceive(PerceiveRequest) returns (PerceiveReply);
+  rpc Remember(MemoryRequest) returns (Empty);
+  rpc Recall(MemoryQuery) returns (MemoryReply);
+  rpc Slots(Empty) returns (SlotStatus);
+  rpc ReleaseSlot(AgentId) returns (SlotStatus);
+}
+
 // ── Santé ────────────────────────────────────────────────────────────────
 message HealthReply {
   string status = 1;
