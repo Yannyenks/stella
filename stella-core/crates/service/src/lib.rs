@@ -129,6 +129,12 @@ impl Core {
     }
 
     /// Arrêt d'urgence : pilotes coupés d'abord (effet immédiat), puis arbitre.
+    /// Touche de validation (Ctrl+Alt+Entrée : « approve », Ctrl+Alt+Retour arrière : « refuse »).
+    pub fn hotkey(&self, key: &str) {
+        info!(key, "touche de validation");
+        self.emit("hotkey", serde_json::json!({ "key": key }).to_string());
+    }
+
     pub fn emergency_stop(&self, source: &str) -> pb::ControlState {
         let started = Instant::now();
         self.halted.store(true, Ordering::SeqCst);
@@ -618,6 +624,54 @@ impl DisplayApi for Service {
             changed: frame.changed,
             screen_id: self.0.drivers.display.screen_of(window),
         }))
+    }
+
+    async fn note(&self, request: Request<pb::NoteRequest>) -> Result<Response<pb::Empty>, Status> {
+        let req = request.into_inner();
+        if req.agent.trim().is_empty() || req.agent.len() > 120 {
+            return Err(Status::invalid_argument("agent invalide"));
+        }
+        let status = match req.status.as_str() {
+            "failed" => ActionStatus::Failed,
+            "refused" => ActionStatus::Refused,
+            _ => ActionStatus::Executed,
+        };
+        let action = Action {
+            agent: req.agent.clone(),
+            screen: "real".into(),
+            level: stella_types::Level::System,
+            target: stella_types::Target { app: (!req.app.is_empty()).then(|| req.app.clone()), window: req.windows.first().copied(), ..Default::default() },
+            op: req.op.chars().take(80).collect(),
+            args: Default::default(),
+            intent: req.intent.chars().take(300).collect(),
+            reversible: false,
+            inverse: None,
+            external_effect: false,
+            approval_id: None,
+            branch: None,
+        };
+        let decision = if status == ActionStatus::Refused { Decision::Deny { reason: "refusé par la plateforme".into() } } else { Decision::Allow { method: InjectionMethod::Semantic } };
+        let id = {
+            let mut journal = lock(&self.0.journal)?;
+            let id = journal.plan(&action, &decision).map_err(|e| Status::internal(e.to_string()))?;
+            if status != ActionStatus::Refused {
+                journal.record(&id, status, "").map_err(|e| Status::internal(e.to_string()))?;
+            }
+            id
+        };
+        if let Ok(mut agents) = self.0.agents.lock() {
+            let entry = agents.entry(req.agent.clone()).or_default();
+            entry.windows.extend(req.windows.iter().copied());
+            entry.intent = action.intent.clone();
+            entry.status = status.as_str().into();
+            entry.at_ms = now_ms();
+            entry.actions += 1;
+        }
+        self.0.emit(
+            "action",
+            serde_json::json!({ "id": id, "agent": action.agent, "screen": "real", "op": action.op, "intent": action.intent, "decision": "allow", "status": status.as_str() }).to_string(),
+        );
+        Ok(Response::new(pb::Empty {}))
     }
 
     async fn agents(&self, _: Request<pb::Empty>) -> Result<Response<pb::AgentList>, Status> {

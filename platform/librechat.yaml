@@ -80,7 +80,7 @@ mcpServers:
     type: stdio
     command: uvx
     # Observation seulement : les actions passent par Constellation (arbitre de stella-core).
-    args: ['--python', '3.14', 'windows-mcp@0.9.1', 'serve', '--exclude-tools', 'PowerShell,Registry,Click,Type,Scroll,Move,Shortcut,MultiSelect,MultiEdit,Clipboard']
+    args: ['--python', '3.14', 'windows-mcp@0.9.1', 'serve', '--exclude-tools', 'PowerShell,Registry,Click,Type,Scroll,Move,Shortcut,MultiSelect,MultiEdit,Clipboard,App,Drag']
     env:
       ANONYMIZED_TELEMETRY: 'false'
     timeout: 300000
@@ -159,6 +159,7 @@ endpoints:
         - 'mcp:constellation:bureau_trouver'
         - 'mcp:constellation:bureau_verifier'
         - 'mcp:constellation:bureau_terminer'
+        - 'mcp:constellation:bureau_ouvrir_application'
         - 'mcp:constellation:coffre_lister'
         - 'mcp:constellation:coffre_saisir'
         # Bureaux parallèles : copies du dossier, l'original reste intact ; seule la fusion demande l'accord.

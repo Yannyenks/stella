@@ -102,6 +102,7 @@ class LiveChannel {
       const msg = JSON.parse(String(data));
       if (msg.type === 'event') this.events.forEach((l) => l({ kind: msg.kind, at: msg.at, data: msg.data ?? {} }));
       else if (msg.type === 'voice') window.dispatchEvent(new CustomEvent('stella-voice', { detail: msg }));
+      else if (msg.type === 'validation') window.dispatchEvent(new CustomEvent('stella-validation', { detail: msg }));
     } catch {
       // message illisible : ignoré
     }

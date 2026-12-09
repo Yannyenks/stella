@@ -141,3 +141,13 @@
 .cst-sim li::before { content: '◇ '; }
 .cst-lane .cst-actions { margin-top: auto; }
 @media (max-width: 900px) { .cst-lanes { grid-template-columns: minmax(0, 1fr); } }
+
+/* Validation au clavier ou à la voix : confirmation discrète */
+.cst-validation-toast {
+  position: fixed; left: 50%; bottom: 28px; z-index: 90; transform: translateX(-50%);
+  padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 14px;
+  background: #0e0720; color: #efe9ff; box-shadow: 0 0 0 1.5px rgba(169, 120, 255, 0.5), 0 18px 40px -16px rgba(0, 0, 0, 0.6);
+  animation: cst-in 0.2s ease-out;
+}
+.cst-validation-toast.is-ok { box-shadow: 0 0 0 1.5px rgba(52, 211, 153, 0.7), 0 18px 40px -16px rgba(0, 0, 0, 0.6); }
+@media (prefers-reduced-motion: reduce) { .cst-validation-toast { animation: none; } }

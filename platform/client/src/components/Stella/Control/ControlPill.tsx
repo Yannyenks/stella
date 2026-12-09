@@ -31,7 +31,7 @@ export default function ControlPill() {
               {mode === 'paused' ? 'Reprendre' : 'Pause'}
             </button>
             <button type="button" className="is-main" onClick={() => command.mutate('takeover')}>
-              Reprendre la main<span className="stc-lbl">&nbsp;(Échap)</span>
+              Reprendre la main<span className="stc-lbl">&nbsp;(Ctrl+Alt+Échap)</span>
             </button>
           </>
         ) : (

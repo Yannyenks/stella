@@ -2,16 +2,15 @@ const path = require('path');
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
 const {
-  captureScreen,
-  watchEscapeKey,
-  isSendingEscape,
   getControlState,
   setControlAccess,
   takeoverAllActive,
   applyControlCommand,
   setFileSnapshotter,
   setProtectedFolders,
+  setActivityReporter,
 } = require('@librechat/api');
+const { createActivityReporter } = require('~/server/services/stellaActivity');
 const { requireJwtAuth } = require('~/server/middleware');
 const { attachLive, issueTicket, publish } = require('~/server/services/stellaLive');
 const { createVoiceControl } = require('~/server/services/stellaVoice');
@@ -45,6 +44,15 @@ function followCore() {
         takeoverAllActive();
         logger.info('[STELLA] arrêt d’urgence de stella-core : l’utilisateur a la main');
       }
+      if (event.kind === 'hotkey') {
+        let key = '';
+        try {
+          key = JSON.parse(event.json || '{}').key;
+        } catch {
+          key = '';
+        }
+        if (key === 'approve' || key === 'refuse') relayValidation(key === 'approve', 'clavier').catch(() => undefined);
+      }
     })
     .catch(() => setTimeout(followCore, 5000).unref());
 }
@@ -53,6 +61,9 @@ followCore();
 // Fichiers modifiés par les agents : sauvegarde chiffrée dans stella-core avant écriture.
 if (core && process.env.NODE_ENV !== 'test') {
   setFileSnapshotter((file, agent, intent) => core.snapshotFile(file, { agent, intent }));
+
+  // Constellation voit tout ce que font les agents, quel que soit l'outil, et les fenêtres qu'ils ouvrent.
+  setActivityReporter(createActivityReporter(core));
 
   // Bureaux parallèles : tant qu'un dossier est en exploration, son original n'est pas modifiable.
   let exploring = [];
@@ -75,15 +86,24 @@ function mirrorToCore(command) {
   call.catch(() => undefined);
 }
 
-let lastEscape = 0;
-if (process.env.NODE_ENV !== 'test') {
-  watchEscapeKey(onEscape);
-}
-function onEscape() {
-  if (isSendingEscape() || Date.now() - lastEscape < 500) return;
-  lastEscape = Date.now();
-  const users = takeoverAllActive();
-  if (users.length) logger.info('[STELLA] Touche Échap : l’utilisateur reprend la main');
+/**
+ * Validations sans souris : Ctrl+Alt+Entrée / Ctrl+Alt+Retour arrière (captées par stella-core,
+ * même quand STELLA n'est pas au premier plan) et « autoriser » / « refuser » à la voix.
+ * L'interface ouverte répond à la validation affichée (approbation d'outil ou carte d'accord) ;
+ * sans interface ouverte, la carte d'accord de l'arbitre est traitée s'il n'y en a qu'une.
+ * Échap seul ne stoppe plus Stella : c'est une touche de tous les jours. L'arrêt d'urgence reste
+ * Ctrl+Alt+Échap, la souris secouée et « stop ».
+ */
+async function relayValidation(approve, source) {
+  const sent = publish('validation', { approve, source }, (viewer) => viewer.admin);
+  if (sent > 0) return { relayed: true };
+  if (!core) return { ignored: 'arbitre indisponible' };
+  const pending = await core.permissions().catch(() => []);
+  if (pending.length !== 1) {
+    return { ignored: pending.length ? 'plusieurs demandes : choisissez à l’écran' : 'aucune validation en attente' };
+  }
+  await core.answer(pending[0].id, approve).catch((error) => logger.warn(`[STELLA] validation ${source} : ${error.message}`));
+  return { answered: pending[0].id };
 }
 
 let pool = null;
@@ -164,13 +184,49 @@ const ownsAgent = (user, agent) => user?.role === 'ADMIN' || (ownerOf(agent) != 
 const ownedAgents = async (req) => (await core.agents()).filter((a) => ownsAgent(req.user, a.agent));
 const ownsWindow = async (req, window) => (await ownedAgents(req)).some((a) => a.windows.some((w) => w.window === window));
 
-router.get('/control/screen', hostOnly, async (req, res) => {
+/**
+ * Vue en direct du Mode contrôle : la fenêtre sur laquelle votre agent travaille (la plus récente),
+ * même sur un écran invisible. Jamais l'écran entier quand il ne montrerait que STELLA elle-même
+ * (effet miroir) : sans fenêtre d'agent, l'interface affiche l'activité.
+ */
+const lastFrames = new Map(); // fenêtre → dernière image (les captures inchangées n'en renvoient pas)
+router.get('/control/screen', async (req, res) => {
   const width = Math.min(Math.max(Number(req.query.width) || 1280, 320), 1920);
-  const frame = await captureScreen(width);
-  if (!frame) {
-    return res.status(503).json({ message: "La vue de l'écran n'est disponible que sur Windows pour le moment." });
+  if (!core) return res.status(503).json({ message: "La vue en direct demande l'arbitre stella-core." });
+  try {
+    const agents = (await ownedAgents(req)).filter((a) => a.windows.length).sort((a, b) => b.at_ms - a.at_ms);
+    for (const agent of agents) {
+      for (const w of agent.windows) {
+        let frame;
+        try {
+          frame = await core.capture(w.window, width);
+        } catch {
+          continue; // fenêtre fermée
+        }
+        if (frame.changed && frame.jpeg?.length) {
+          lastFrames.set(w.window, { image: `data:image/jpeg;base64,${Buffer.from(frame.jpeg).toString('base64')}`, width: frame.width, height: frame.height });
+          if (lastFrames.size > 64) lastFrames.delete(lastFrames.keys().next().value);
+        }
+        const last = lastFrames.get(w.window);
+        if (!last) continue;
+        return res.set('Cache-Control', 'no-store').json({
+          ...last,
+          screenWidth: last.width || width,
+          screenHeight: last.height || Math.round((width * 9) / 16),
+          cursor: { x: -1, y: -1 },
+          source: 'agent',
+          agent: agent.agent,
+          title: w.title,
+          app: w.app,
+          invisible: w.screen !== 'real',
+          intent: agent.intent,
+        });
+      }
+    }
+    res.set('Cache-Control', 'no-store').json({ source: 'none' });
+  } catch (error) {
+    coreError(res, error);
   }
-  res.set('Cache-Control', 'no-store').json(frame);
 });
 
 // ── Constellation : mur d'écrans (agents, captures, écrans invisibles, téléportation) ──
@@ -444,6 +500,7 @@ const voice = createVoiceControl({
   getCore: () => core,
   onStop: () => takeoverAllActive(),
   publish,
+  onValidate: relayValidation,
 });
 if (process.env.NODE_ENV !== 'test') voice.restore();
 process.once('exit', () => voice.shutdown());

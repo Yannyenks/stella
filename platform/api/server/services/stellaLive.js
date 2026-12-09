@@ -19,10 +19,20 @@ const MAX_WATCHED = 12;
 const tickets = new Map();
 const clients = new Set();
 
-/** Envoie un message texte à tous les tableaux de bord ouverts (orbe vocal, etc.). */
-function publish(type, data) {
+/**
+ * Envoie un message texte aux tableaux de bord ouverts (orbe vocal, validations…), éventuellement
+ * filtrés (`only(viewer)`). Renvoie le nombre de destinataires.
+ */
+function publish(type, data, only = () => true) {
   const message = JSON.stringify({ type, ...data });
-  for (const ws of clients) if (ws.readyState === ws.OPEN) ws.send(message);
+  let sent = 0;
+  for (const ws of clients) {
+    if (ws.readyState === ws.OPEN && ws.viewer && only(ws.viewer)) {
+      ws.send(message);
+      sent++;
+    }
+  }
+  return sent;
 }
 
 function issueTicket(userId, admin = false) {

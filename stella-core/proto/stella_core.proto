@@ -161,6 +161,19 @@ service Display {
   rpc MoveWindow(MoveWindowRequest) returns (ScreenList);
   rpc Capture(CaptureRequest) returns (FrameReply);
   rpc Agents(Empty) returns (AgentList);
+  rpc Note(NoteRequest) returns (Empty);
+}
+
+// Activité d'un agent par un autre outil que le bureau (fichiers, terminal, navigateur) : déjà
+// contrôlée par la plateforme, elle n'injecte rien ; elle est journalisée et rattache les fenêtres
+// ouvertes à l'agent, pour qu'on la voie dans Constellation.
+message NoteRequest {
+  string agent = 1;
+  string intent = 2;
+  string op = 3;             // ex. « fichiers.write_file »
+  string status = 4;         // executed | failed | refused
+  string app = 5;
+  repeated uint64 windows = 6;
 }
 
 // ── Orchestration (phase 3) : perception, mémoire d'interface, places des agents ──

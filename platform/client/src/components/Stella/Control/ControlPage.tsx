@@ -119,7 +119,9 @@ export default function ControlPage() {
   const access = useControlAccess();
   const screen = useScreenFrame(live);
   const mode: ControlMode = state?.mode ?? 'idle';
-  const frame = screen.data;
+  // Seule la fenêtre de l'agent est montrée : jamais une copie de STELLA elle-même.
+  const frame = screen.data?.source === 'agent' ? screen.data : undefined;
+  const noWindow = screen.data?.source === 'none';
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -162,8 +164,9 @@ export default function ControlPage() {
         <div>
           <h1>Mode contrôle</h1>
           <p>
-            Suivez Stella quand elle agit sur votre ordinateur. Mettez en pause ou reprenez la main
-            à tout moment avec la touche Échap.
+            Stella travaille en parallèle, sur ses propres écrans invisibles : vous gardez votre souris et
+            votre clavier. Validez sans quitter ce que vous faites avec Ctrl+Alt+Entrée (autoriser) ou
+            Ctrl+Alt+Retour arrière (refuser), ou à la voix. Tout arrêter : Ctrl+Alt+Échap.
           </p>
         </div>
       </header>
@@ -175,18 +178,22 @@ export default function ControlPage() {
         >
           <div className="stc-desk">
             {frame ? (
-              <img className="stc-shot" src={frame.image} alt="Vue en direct de votre écran" />
+              <img className="stc-shot" src={frame.image} alt={`Fenêtre sur laquelle Stella travaille : ${frame.title ?? ''}`} />
             ) : (
               <>
                 <Wallpaper />
                 <div className="stc-empty">
                   <div>
-                    <strong>{live ? 'Connexion à votre écran…' : 'Vue en direct coupée'}</strong>
+                    <strong>
+                      {!live ? 'Vue en direct coupée' : noWindow ? 'Stella travaille sans fenêtre pour l’instant' : 'Connexion…'}
+                    </strong>
                     {screen.isError
-                      ? "La vue de l'écran n'est pas disponible sur ce poste. Le journal ci-dessous trace toujours chaque action."
-                      : live
-                        ? 'La première image arrive dans un instant.'
-                        : 'Activez la vue en direct pour voir ce que fait Stella.'}
+                      ? "La vue en direct n'est pas disponible sur ce poste. Le journal ci-dessous trace toujours chaque action."
+                      : !live
+                        ? 'Activez la vue en direct pour voir ce que fait Stella.'
+                        : noWindow
+                          ? 'Fichiers, terminal, recherche : chaque action s’affiche dans le journal. Dès que Stella ouvre une fenêtre, elle apparaît ici, sans toucher à votre écran.'
+                          : 'La première image arrive dans un instant.'}
                   </div>
                 </div>
               </>
@@ -200,7 +207,7 @@ export default function ControlPage() {
                     {mode === 'paused' ? 'Reprendre' : 'Pause'}
                   </button>
                   <button type="button" className="is-main" onClick={() => command.mutate('takeover')}>
-                    Reprendre la main<span className="stc-lbl">&nbsp;(Échap)</span>
+                    Reprendre la main<span className="stc-lbl">&nbsp;(Ctrl+Alt+Échap)</span>
                   </button>
                 </>
               )}
@@ -210,7 +217,7 @@ export default function ControlPage() {
                 </button>
               )}
             </div>
-            {frame && mode === 'active' && (
+            {frame && frame.cursor.x >= 0 && mode === 'active' && (
               <div
                 className="stc-cur"
                 style={{
@@ -239,8 +246,8 @@ export default function ControlPage() {
             </label>
             <span>
               {frame
-                ? `Écran principal · ${frame.screenWidth} × ${frame.screenHeight}`
-                : 'Écran principal'}
+                ? `${frame.title || frame.app || 'Fenêtre de Stella'} · ${frame.invisible ? 'écran invisible' : 'votre écran'}`
+                : 'Fenêtre de Stella'}
             </span>
           </div>
         </section>

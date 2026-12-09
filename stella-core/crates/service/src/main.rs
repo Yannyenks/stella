@@ -99,8 +99,12 @@ fn platform_drivers(core: Arc<OnceLock<Arc<stella_core::Core>>>) -> Result<stell
     let on_emergency: Arc<dyn Fn(&'static str) + Send + Sync> = Arc::new(move |source| {
         // Appelé depuis le fil des crochets : on rend la main tout de suite.
         if let Some(core) = core.get().cloned() {
-            std::thread::spawn(move || {
-                core.emergency_stop(source);
+            std::thread::spawn(move || match source {
+                // Touches de validation : transmises à STELLA, qui répond à la validation affichée.
+                "approve" | "refuse" => core.hotkey(source),
+                _ => {
+                    core.emergency_stop(source);
+                }
             });
         }
     });

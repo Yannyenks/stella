@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use stella_drivers::{HumanSnapshot, HumanSource};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_MENU};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_BACK, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, SetWindowsHookExW, TranslateMessage, HHOOK, KBDLLHOOKSTRUCT,
     LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_MOUSEMOVE, WM_SYSKEYDOWN,
@@ -23,9 +23,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::util::{hwnd_value, process_exe, window_pid};
 
-const SHAKE_WINDOW: Duration = Duration::from_millis(700);
-const SHAKE_REVERSALS: usize = 4;
-const SHAKE_MIN_TRAVEL: i32 = 60;
+// Secouer volontairement la souris (6 allers-retours amples en une seconde) arrête tout ; un
+// déplacement normal vers un bouton ne doit jamais le faire : l'utilisateur travaille en parallèle.
+const SHAKE_WINDOW: Duration = Duration::from_millis(1000);
+const SHAKE_REVERSALS: usize = 6;
+const SHAKE_MIN_TRAVEL: i32 = 140;
 
 type EmergencyFn = Arc<dyn Fn(&'static str) + Send + Sync>;
 
@@ -167,11 +169,25 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             if (info.flags & LLKHF_INJECTED).0 == 0 {
                 touch(shared);
                 let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-                if down && info.vkCode == VK_ESCAPE.0 as u32 {
+                let key = info.vkCode;
+                if down && (key == VK_ESCAPE.0 as u32 || key == VK_RETURN.0 as u32 || key == VK_BACK.0 as u32) {
                     let ctrl = GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0;
                     let alt = GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000 != 0;
                     if ctrl && alt {
-                        (shared.on_emergency)("keyboard");
+                        // Ctrl+Alt+Échap : arrêt d'urgence. Ctrl+Alt+Entrée / Ctrl+Alt+Retour arrière :
+                        // autoriser / refuser la validation affichée, sans toucher à la souris. Ces
+                        // touches sont gardées par STELLA : elles n'atteignent pas l'application active.
+                        let source = if key == VK_ESCAPE.0 as u32 {
+                            "keyboard"
+                        } else if key == VK_RETURN.0 as u32 {
+                            "approve"
+                        } else {
+                            "refuse"
+                        };
+                        (shared.on_emergency)(source);
+                        if source != "keyboard" {
+                            return LRESULT(1);
+                        }
                     }
                 }
             }

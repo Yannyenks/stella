@@ -311,6 +311,43 @@ type FileSnapshotter = (path: string, agent: string, intent: string) => Promise<
 let fileSnapshotter: FileSnapshotter | undefined;
 
 /** Branché par le serveur sur stella-core (SnapshotFile). */
+/**
+ * Activité des agents vue par Constellation : chaque appel d'outil sur la machine (fichiers,
+ * terminal, navigateur, bureau) est déclaré à stella-core, avec les fenêtres qu'il a ouvertes.
+ * `begin` relève l'état avant l'outil (fenêtres déjà ouvertes) ; `end` déclare le résultat.
+ */
+export interface ActivityReport {
+  userId: string;
+  server: string;
+  tool: string;
+  label: string;
+  detail: string;
+}
+export interface ActivityReporter {
+  begin(report: ActivityReport): Promise<unknown>;
+  end(token: unknown, report: ActivityReport, status: 'executed' | 'failed'): void;
+}
+let activityReporter: ActivityReporter | undefined;
+
+export function setActivityReporter(reporter: ActivityReporter | undefined): void {
+  activityReporter = reporter;
+}
+
+/** L'état avant l'outil ne doit jamais retarder l'agent de plus de 400 ms. */
+async function beginActivity(report: ActivityReport): Promise<unknown> {
+  if (!activityReporter) return undefined;
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(undefined), 400));
+  return Promise.race([activityReporter.begin(report).catch(() => undefined), timeout]);
+}
+
+function endActivity(token: unknown, report: ActivityReport, status: 'executed' | 'failed') {
+  try {
+    activityReporter?.end(token, report, status);
+  } catch {
+    // le tableau de bord ne doit jamais faire échouer un outil
+  }
+}
+
 export function setFileSnapshotter(snapshotter: FileSnapshotter | undefined): void {
   fileSnapshotter = snapshotter;
 }
@@ -449,17 +486,24 @@ export async function guardControlledTool<T>(
   setMode(userId, state, 'active');
   record(state, action);
   for (const listener of listeners) listener(userId);
+  // Les actions de bureau de Constellation sont déjà tracées par stella-core lui-même.
+  const report: ActivityReport = { userId, server: serverName, tool: toolName, label, detail };
+  const tracked = serverName !== 'constellation';
+  let token: unknown;
   try {
     if (fileSnapshotter && FILE_WRITES.has(toolName.toLowerCase())) {
       for (const file of writtenPaths(toolArguments)) {
-        await fileSnapshotter(file, 'stella', `Sauvegarde avant : ${label} (${file})`).catch(() => undefined);
+        await fileSnapshotter(file, `stella@${userId}`, `Sauvegarde avant : ${label} (${file})`).catch(() => undefined);
       }
     }
+    if (tracked) token = await beginActivity(report);
     const result = await run();
     action.status = 'reussie';
+    if (tracked) endActivity(token, report, 'executed');
     return result;
   } catch (error) {
     action.status = 'echouee';
+    if (tracked) endActivity(token, report, 'failed');
     throw error;
   } finally {
     state.inFlight.delete(action.id);

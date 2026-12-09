@@ -24,7 +24,7 @@ const VENV = process.env.STELLA_KEYWORD_VENV;
 const REQUIREMENTS = process.env.STELLA_KEYWORD_REQUIREMENTS || path.join(ROOT, 'voice', 'ecoute-requirements.txt');
 const PREFS = () => process.env.STELLA_VOICE_PREFS || path.join(os.homedir(), '.stella', 'voix.json');
 
-function createVoiceControl({ getCore, onStop, publish, onSpotter }) {
+function createVoiceControl({ getCore, onStop, publish, onSpotter, onValidate }) {
   let proc = null;
   let wanted = false;
   let restartTimer = null;
@@ -56,8 +56,13 @@ function createVoiceControl({ getCore, onStop, publish, onSpotter }) {
       logger.info(`[STELLA] « stop » entendu : arrêt d'urgence (${Date.now() - started} ms après détection)`);
       return publish('voice', { heard: 'stop', state: state() });
     }
+    // « Autoriser » / « Refuser » : la validation affichée à l'écran (approbation d'outil ou carte d'accord).
+    if (onValidate) {
+      const result = await onValidate(word.commande === 'autoriser', 'voix');
+      return publish('voice', { heard: word.commande, ...result });
+    }
     if (!core) return;
-    // « Autoriser » / « Refuser » : seulement s'il n'y a qu'une seule carte, pour ne jamais se tromper de demande.
+    // Sans relais : seulement s'il n'y a qu'une seule carte, pour ne jamais se tromper de demande.
     const pending = await core.permissions().catch(() => []);
     if (pending.length !== 1) {
       return publish('voice', { heard: word.commande, ignored: pending.length ? 'plusieurs demandes : choisissez à l’écran' : 'aucune demande en attente' });

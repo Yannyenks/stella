@@ -175,6 +175,9 @@ function createCoreClient({ address = DEFAULT_ADDRESS, tcp, timeoutMs = 5000 } =
     vaultList: () => call('Guard', 'VaultList', 'Empty', 'VaultNames').then((r) => r.names || []),
     vaultPut: (name, secret) => call('Guard', 'VaultPut', 'VaultEntry', 'VaultNames', { name, secret }).then((r) => r.names || []),
     vaultDelete: (name) => call('Guard', 'VaultDelete', 'VaultEntry', 'VaultNames', { name }).then((r) => r.names || []),
+    /** Déclare une activité faite par un autre outil (fichiers, terminal, navigateur) et ses fenêtres. */
+    note: ({ agent, intent, op, status = 'executed', app = '', windows = [] }) =>
+      call('Display', 'Note', 'NoteRequest', 'Empty', { agent, intent, op, status, app, windows }),
     /** Bureaux parallèles : une copie du dossier par consigne (2 à 4). */
     forkBranches: ({ folder, instructions, criteria = '', agent = 'stella' }) =>
       call('Branches', 'Fork', 'ForkRequest', 'BranchSetReply', { folder, instructions, criteria, agent }).then((r) => JSON.parse(r.setJson)),

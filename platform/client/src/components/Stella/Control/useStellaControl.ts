@@ -41,12 +41,19 @@ export interface ControlState {
 }
 
 export interface ScreenFrame {
+  /** « agent » : la fenêtre sur laquelle votre agent travaille ; « none » : aucune fenêtre ouverte. */
+  source?: 'agent' | 'none';
   image: string;
   width: number;
   height: number;
   screenWidth: number;
   screenHeight: number;
   cursor: { x: number; y: number };
+  agent?: string;
+  title?: string;
+  app?: string;
+  invisible?: boolean;
+  intent?: string;
 }
 
 const CONTROL_KEY = ['stella', 'control'];
