@@ -215,6 +215,15 @@ pub struct WindowInfo {
     pub pid: u32,
 }
 
+/// Coffre des secrets (Gestionnaire d'identifiants Windows, Trousseau, libsecret). Les secrets
+/// ne sortent jamais de stella-core : `get` ne sert qu'à les saisir dans un champ.
+pub trait VaultDriver: Send + Sync {
+    fn names(&self) -> DriverResult<Vec<String>>;
+    fn put(&self, name: &str, secret: &str) -> DriverResult<()>;
+    fn get(&self, name: &str) -> DriverResult<String>;
+    fn delete(&self, name: &str) -> DriverResult<()>;
+}
+
 /// L'ensemble des pilotes d'une plateforme.
 pub struct Drivers {
     pub input: Box<dyn InputDriver>,
@@ -224,4 +233,6 @@ pub struct Drivers {
     pub snapshot: Box<dyn SnapshotDriver>,
     /// Absent avec les pilotes factices : l'état humain vient alors de ReportHuman.
     pub human: Option<Box<dyn HumanSource>>,
+    /// Coffre des secrets (absent : la saisie par référence est refusée).
+    pub vault: Option<Box<dyn VaultDriver>>,
 }

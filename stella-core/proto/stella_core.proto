@@ -19,6 +19,7 @@ message SubmitReply {
   string action_id = 4;     // identifiant dans le journal
   string status = 5;        // executed | failed | refused
   string observed = 6;      // état observé après l'action (vérification)
+  string permission_id = 7; // si ask : demande d'accord à valider par l'utilisateur
 }
 
 message HumanReport {
@@ -210,6 +211,63 @@ service Mind {
   rpc Recall(MemoryQuery) returns (MemoryReply);
   rpc Slots(Empty) returns (SlotStatus);
   rpc ReleaseSlot(AgentId) returns (SlotStatus);
+}
+
+// ── Contrôle utilisateur (phase 4) : demandes d'accord, frise, fichiers, coffre ──
+message PermissionList {
+  string permissions_json = 1;
+}
+
+message PermissionAnswer {
+  string id = 1;
+  bool approve = 2;
+}
+
+message PermissionId {
+  string id = 1;
+}
+
+message PermissionState {
+  string status = 1;        // pending | approved | refused | unknown
+}
+
+message ActionRef {
+  string id = 1;
+}
+
+message Thumbnail {
+  bytes jpeg = 1;
+}
+
+message SnapshotRequest {
+  string path = 1;
+  string agent = 2;
+  string intent = 3;
+}
+
+message SnapshotReply {
+  string action_id = 1;
+  bool existed = 2;
+}
+
+message VaultEntry {
+  string name = 1;
+  string secret = 2;        // seulement pour l'enregistrement ; jamais renvoyé
+}
+
+message VaultNames {
+  repeated string names = 1;
+}
+
+service Guard {
+  rpc Permissions(Empty) returns (PermissionList);
+  rpc Answer(PermissionAnswer) returns (SubmitReply);
+  rpc PermissionStatus(PermissionId) returns (PermissionState);
+  rpc ActionThumbnail(ActionRef) returns (Thumbnail);
+  rpc SnapshotFile(SnapshotRequest) returns (SnapshotReply);
+  rpc VaultList(Empty) returns (VaultNames);
+  rpc VaultPut(VaultEntry) returns (VaultNames);
+  rpc VaultDelete(VaultEntry) returns (VaultNames);
 }
 
 // ── Santé ────────────────────────────────────────────────────────────────

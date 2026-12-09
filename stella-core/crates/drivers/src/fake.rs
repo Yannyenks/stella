@@ -19,6 +19,7 @@ struct Shared {
     halted: AtomicBool,
     calls: Mutex<Vec<Call>>,
     screens: Mutex<Vec<ScreenInfo>>,
+    vault: Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 /// Pilotes factices partageant un même état (inspectable par les tests).
@@ -42,8 +43,9 @@ impl FakeDrivers {
             accessibility: Box::new(self.clone()),
             display: Box::new(self.clone()),
             capture: Box::new(self.clone()),
-            snapshot: Box::new(self),
+            snapshot: Box::new(self.clone()),
             human: None,
+            vault: Some(Box::new(self)),
         }
     }
 
@@ -89,6 +91,22 @@ impl InputDriver for FakeDrivers {
 
     fn resume(&self) {
         self.shared.halted.store(false, Ordering::SeqCst);
+    }
+}
+
+impl VaultDriver for FakeDrivers {
+    fn names(&self) -> DriverResult<Vec<String>> {
+        Ok(self.shared.vault.lock().map(|v| v.keys().cloned().collect()).unwrap_or_default())
+    }
+    fn put(&self, name: &str, secret: &str) -> DriverResult<()> {
+        self.shared.vault.lock().map_err(|_| DriverError::System("verrou".into()))?.insert(name.into(), secret.into());
+        Ok(())
+    }
+    fn get(&self, name: &str) -> DriverResult<String> {
+        self.shared.vault.lock().ok().and_then(|v| v.get(name).cloned()).ok_or_else(|| DriverError::NotFound(name.into()))
+    }
+    fn delete(&self, name: &str) -> DriverResult<()> {
+        self.shared.vault.lock().map_err(|_| DriverError::System("verrou".into()))?.remove(name).map(|_| ()).ok_or_else(|| DriverError::NotFound(name.into()))
     }
 }
 

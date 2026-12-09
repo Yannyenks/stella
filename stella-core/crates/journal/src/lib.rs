@@ -8,8 +8,14 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Nonce};
+use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
-use stella_types::{Action, ActionStatus, Decision, InverseOp};
+use stella_types::{Action, ActionStatus, Decision, InverseOp, Policy};
+
+/// Préfixe des valeurs chiffrées (les lignes plus anciennes, en clair, restent lisibles).
+const SEALED: &str = "enc1:";
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -21,6 +27,8 @@ pub enum JournalError {
     UnknownAction(String),
     #[error("statut invalide dans le journal : {0}")]
     BadStatus(String),
+    #[error("déchiffrement impossible : clé différente ou données altérées")]
+    Crypto,
 }
 
 pub type Result<T> = std::result::Result<T, JournalError>;
@@ -56,6 +64,25 @@ CREATE TABLE IF NOT EXISTS ui_memory (
   updated_ms INTEGER NOT NULL,
   PRIMARY KEY (app, intent_key)
 );
+CREATE TABLE IF NOT EXISTS policies (
+  id TEXT PRIMARY KEY,
+  policy_json TEXT NOT NULL,
+  updated_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS permissions (
+  id TEXT PRIMARY KEY,
+  action_id TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  created_ms INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  action_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  answered_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS thumbnails (
+  action_id TEXT PRIMARY KEY,
+  jpeg TEXT NOT NULL
+);
 CREATE TRIGGER IF NOT EXISTS actions_no_update BEFORE UPDATE ON actions
   BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
 CREATE TRIGGER IF NOT EXISTS actions_no_delete BEFORE DELETE ON actions
@@ -88,6 +115,19 @@ pub struct RewindStep {
 
 pub struct Journal {
     db: Connection,
+    cipher: Option<Aes256Gcm>,
+}
+
+/// Demande d'accord en attente (ou répondue) : une action que l'arbitre soumet à l'utilisateur.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct PermissionRequest {
+    pub id: String,
+    pub action_id: String,
+    pub agent: String,
+    pub created_ms: i64,
+    pub reason: String,
+    pub action: Action,
+    pub status: String,
 }
 
 /// Chemin appris dans un logiciel : la suite d'éléments qui a réalisé une intention.
@@ -130,25 +170,68 @@ pub fn now_ms() -> i64 {
 
 impl Journal {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::init(Connection::open(path)?)
+        Self::init(Connection::open(path)?, None)
+    }
+
+    /// Journal chiffré (AES-256-GCM) avec une clé de 32 octets.
+    pub fn open_encrypted(path: &Path, key: &[u8; 32]) -> Result<Self> {
+        Self::init(Connection::open(path)?, Some(key))
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(db: Connection) -> Result<Self> {
+    pub fn open_in_memory_encrypted(key: &[u8; 32]) -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, Some(key))
+    }
+
+    /// Chiffre une valeur (si une clé est configurée).
+    fn seal(&self, plain: &str) -> Result<String> {
+        let Some(cipher) = &self.cipher else { return Ok(plain.to_string()) };
+        let nonce_bytes: [u8; 12] = rand::random();
+        let sealed = cipher.encrypt(Nonce::from_slice(&nonce_bytes), plain.as_bytes()).map_err(|_| JournalError::Crypto)?;
+        let mut out = nonce_bytes.to_vec();
+        out.extend_from_slice(&sealed);
+        Ok(format!("{SEALED}{}", base64::engine::general_purpose::STANDARD.encode(out)))
+    }
+
+    /// Déchiffre une valeur scellée ; une valeur en clair (ancienne) est rendue telle quelle.
+    fn unseal(&self, stored: &str) -> Result<String> {
+        let Some(rest) = stored.strip_prefix(SEALED) else { return Ok(stored.to_string()) };
+        let cipher = self.cipher.as_ref().ok_or(JournalError::Crypto)?;
+        let raw = base64::engine::general_purpose::STANDARD.decode(rest).map_err(|_| JournalError::Crypto)?;
+        if raw.len() < 12 {
+            return Err(JournalError::Crypto);
+        }
+        let plain = cipher.decrypt(Nonce::from_slice(&raw[..12]), &raw[12..]).map_err(|_| JournalError::Crypto)?;
+        String::from_utf8(plain).map_err(|_| JournalError::Crypto)
+    }
+
+    fn init(db: Connection, key: Option<&[u8; 32]>) -> Result<Self> {
+        let cipher = key.map(|k| Aes256Gcm::new_from_slice(k).expect("clé de 32 octets"));
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         db.execute_batch(SCHEMA)?;
-        Ok(Self { db })
+        Ok(Self { db, cipher })
     }
 
     /// Enregistre l'action et son inverse avant l'exécution. Renvoie son identifiant.
     pub fn plan(&mut self, action: &Action, decision: &Decision) -> Result<String> {
         let id = uuid::Uuid::new_v4().to_string();
         let at = now_ms();
+        let action_sealed = self.seal(&serde_json::to_string(action)?)?;
+        let inverse_sealed = match &action.inverse {
+            Some(i) => Some(self.seal(&serde_json::to_string(i)?)?),
+            None => None,
+        };
+        let decision_sealed = self.seal(&serde_json::to_string(decision)?)?;
+        let status = if matches!(decision, Decision::Allow { .. }) { ActionStatus::Planned } else { ActionStatus::Refused };
+        let detail = match decision {
+            Decision::Allow { .. } => String::new(),
+            Decision::Ask { reason } | Decision::Deny { reason } => self.seal(reason)?,
+        };
         let tx = self.db.transaction()?;
         tx.execute(
             "INSERT INTO actions (id, at_ms, agent, screen, action_json, inverse_json, reversible, decision_json)
@@ -158,17 +241,12 @@ impl Journal {
                 at,
                 action.agent,
                 action.screen,
-                serde_json::to_string(action)?,
-                action.inverse.as_ref().map(serde_json::to_string).transpose()?,
+                action_sealed,
+                inverse_sealed,
                 action.reversible,
-                serde_json::to_string(decision)?,
+                decision_sealed,
             ],
         )?;
-        let status = if matches!(decision, Decision::Allow { .. }) { ActionStatus::Planned } else { ActionStatus::Refused };
-        let detail = match decision {
-            Decision::Allow { .. } => String::new(),
-            Decision::Ask { reason } | Decision::Deny { reason } => reason.clone(),
-        };
         tx.execute(
             "INSERT INTO action_events (action_id, at_ms, status, detail) VALUES (?1, ?2, ?3, ?4)",
             params![id, at, status.as_str(), detail],
@@ -185,7 +263,7 @@ impl Journal {
         }
         self.db.execute(
             "INSERT INTO action_events (action_id, at_ms, status, detail) VALUES (?1, ?2, ?3, ?4)",
-            params![action_id, now_ms(), status.as_str(), detail],
+            params![action_id, now_ms(), status.as_str(), if detail.is_empty() { String::new() } else { self.seal(detail)? }],
         )?;
         Ok(())
     }
@@ -207,11 +285,14 @@ impl Journal {
             out.push(Entry {
                 id,
                 at_ms,
-                action: serde_json::from_str(&action)?,
-                inverse: inverse.map(|i| serde_json::from_str(&i)).transpose()?,
-                decision: serde_json::from_str(&decision)?,
+                action: serde_json::from_str(&self.unseal(&action)?)?,
+                inverse: match inverse {
+                    Some(i) => Some(serde_json::from_str(&self.unseal(&i)?)?),
+                    None => None,
+                },
+                decision: serde_json::from_str(&self.unseal(&decision)?)?,
                 status: ActionStatus::parse(&status).ok_or(JournalError::BadStatus(status))?,
-                detail,
+                detail: self.unseal(&detail)?,
             });
         }
         Ok(out)
@@ -250,6 +331,97 @@ impl Journal {
         let Some((_, k, intent, steps, hits, by)) = best else { return Ok(None) };
         self.db.execute("UPDATE ui_memory SET hits = hits + 1 WHERE app = ?1 AND intent_key = ?2", params![app.to_lowercase(), k])?;
         Ok(Some(UiMemory { app: app.to_lowercase(), intent, steps: serde_json::from_str(&steps)?, hits: hits + 1, learned_by: by }))
+    }
+
+    // ── Règles de l'utilisateur (conservées entre deux démarrages) ──
+
+    pub fn save_policy(&mut self, policy: &Policy) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO policies (id, policy_json, updated_ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT (id) DO UPDATE SET policy_json = excluded.policy_json, updated_ms = excluded.updated_ms",
+            params![policy.id, serde_json::to_string(policy)?, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_policy(&mut self, id: &str) -> Result<()> {
+        self.db.execute("DELETE FROM policies WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn load_policies(&self) -> Result<Vec<Policy>> {
+        let mut stmt = self.db.prepare("SELECT policy_json FROM policies ORDER BY updated_ms")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(serde_json::from_str(&row?)?);
+        }
+        Ok(out)
+    }
+
+    // ── Demandes d'accord ──
+
+    pub fn open_permission(&mut self, action_id: &str, action: &Action, reason: &str) -> Result<String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let sealed = self.seal(&serde_json::to_string(action)?)?;
+        self.db.execute(
+            "INSERT INTO permissions (id, action_id, agent, created_ms, reason, action_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, action_id, action.agent, now_ms(), reason, sealed],
+        )?;
+        Ok(id)
+    }
+
+    fn permission_row(&self, r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String, String, i64, String, String, String)> {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+    }
+
+    pub fn permissions(&self, only_pending: bool) -> Result<Vec<PermissionRequest>> {
+        let sql = if only_pending {
+            "SELECT id, action_id, agent, created_ms, reason, action_json, status FROM permissions WHERE status = 'pending' ORDER BY created_ms"
+        } else {
+            "SELECT id, action_id, agent, created_ms, reason, action_json, status FROM permissions ORDER BY created_ms DESC LIMIT 100"
+        };
+        let mut stmt = self.db.prepare(sql)?;
+        let rows = stmt.query_map([], |r| self.permission_row(r))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, action_id, agent, created_ms, reason, action, status) = row?;
+            out.push(PermissionRequest { id, action_id, agent, created_ms, reason, action: serde_json::from_str(&self.unseal(&action)?)?, status });
+        }
+        Ok(out)
+    }
+
+    /// Répond à une demande en attente ; renvoie la demande (ou None si déjà répondue).
+    pub fn answer_permission(&mut self, id: &str, approve: bool) -> Result<Option<PermissionRequest>> {
+        let changed = self.db.execute(
+            "UPDATE permissions SET status = ?2, answered_ms = ?3 WHERE id = ?1 AND status = 'pending'",
+            params![id, if approve { "approved" } else { "refused" }, now_ms()],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        Ok(self.permissions(false)?.into_iter().find(|p| p.id == id))
+    }
+
+    pub fn permission_status(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.db.query_row("SELECT status FROM permissions WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+    }
+
+    // ── Petites images des actions (frise) ──
+
+    pub fn save_thumbnail(&mut self, action_id: &str, jpeg: &[u8]) -> Result<()> {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(jpeg);
+        let sealed = self.seal(&encoded)?;
+        self.db.execute("INSERT OR REPLACE INTO thumbnails (action_id, jpeg) VALUES (?1, ?2)", params![action_id, sealed])?;
+        Ok(())
+    }
+
+    pub fn thumbnail(&self, action_id: &str) -> Result<Option<Vec<u8>>> {
+        let stored: Option<String> = self.db.query_row("SELECT jpeg FROM thumbnails WHERE action_id = ?1", [action_id], |r| r.get(0)).optional()?;
+        match stored {
+            Some(s) => Ok(Some(base64::engine::general_purpose::STANDARD.decode(self.unseal(&s)?).map_err(|_| JournalError::Crypto)?)),
+            None => Ok(None),
+        }
     }
 
     /// Opérations inverses des actions exécutées depuis `since_ms`, de la plus récente à la plus
@@ -356,6 +528,43 @@ mod tests {
         assert_eq!(found.hits, 1);
         assert!(j.recall("excel.exe", "imprimer").unwrap().is_none());
         assert!(j.recall("winword.exe", "enregistrer classeur sous autre nom").unwrap().is_none());
+    }
+
+    #[test]
+    fn journal_chiffre_illisible_sans_la_cle() {
+        let key = [7u8; 32];
+        let mut j = Journal::open_in_memory_encrypted(&key).unwrap();
+        let mut act = action("nova", 1);
+        act.intent = "Remplir la fiche de paie de Fatou".into();
+        let id = j.plan(&act, &ALLOW).unwrap();
+        j.save_thumbnail(&id, b"\xff\xd8jpeg").unwrap();
+        let raw: String = j.db.query_row("SELECT action_json FROM actions", [], |r| r.get(0)).unwrap();
+        assert!(raw.starts_with(SEALED));
+        assert!(!raw.contains("Fatou"));
+        // Relu avec la bonne clé.
+        assert_eq!(j.list(None, 1).unwrap()[0].action.intent, "Remplir la fiche de paie de Fatou");
+        assert_eq!(j.thumbnail(&id).unwrap().unwrap(), b"\xff\xd8jpeg");
+        // Mauvaise clé : refus explicite, aucune donnée en clair.
+        j.cipher = Some(Aes256Gcm::new_from_slice(&[9u8; 32]).unwrap());
+        assert!(matches!(j.list(None, 1), Err(JournalError::Crypto)));
+    }
+
+    #[test]
+    fn regles_et_demandes_d_accord_conservees() {
+        let mut j = Journal::open_in_memory_encrypted(&[1u8; 32]).unwrap();
+        let rule = Policy { id: "photos".into(), scope: stella_types::PolicyScope::Folder("C:/Users/Fatou/Pictures".into()), level: stella_types::PolicyLevel::Deny };
+        j.save_policy(&rule).unwrap();
+        assert_eq!(j.load_policies().unwrap(), vec![rule]);
+        j.delete_policy("photos").unwrap();
+        assert!(j.load_policies().unwrap().is_empty());
+
+        let act = action("lyra", 1);
+        let id = j.open_permission("a1", &act, "effet externe").unwrap();
+        assert_eq!(j.permissions(true).unwrap().len(), 1);
+        let answered = j.answer_permission(&id, true).unwrap().unwrap();
+        assert_eq!(answered.status, "approved");
+        assert!(j.answer_permission(&id, false).unwrap().is_none(), "une seule réponse");
+        assert!(j.permissions(true).unwrap().is_empty());
     }
 
     #[test]

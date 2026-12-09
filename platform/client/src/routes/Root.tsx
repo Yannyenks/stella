@@ -47,6 +47,7 @@ import { useUserTermsQuery, useGetStartupConfig } from '~/data-provider';
 import { MobileDrawerScrim } from '~/components/UnifiedSidebar/mobile';
 import AnalyticsConsent from '~/components/System/AnalyticsConsent';
 import ControlPill from '~/components/Stella/Control/ControlPill';
+import PermissionCards from '~/components/Stella/Constellation/PermissionCards';
 import useKeyboardShortcuts from '~/hooks/useKeyboardShortcuts';
 import useDrawerDismiss from '~/hooks/Nav/useDrawerDismiss';
 import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
@@ -276,6 +277,7 @@ function RootLayout() {
               <ReplyNotifications />
               <MessagesRetention />
               <ControlPill />
+              <PermissionCards />
               <AnalyticsConsent
                 gtmId={config?.analyticsGtmId}
                 consentRequired={config?.interface?.analyticsConsent !== false}

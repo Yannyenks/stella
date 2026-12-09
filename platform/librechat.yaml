@@ -157,6 +157,8 @@ endpoints:
         - 'mcp:constellation:bureau_trouver'
         - 'mcp:constellation:bureau_verifier'
         - 'mcp:constellation:bureau_terminer'
+        - 'mcp:constellation:coffre_lister'
+        - 'mcp:constellation:coffre_saisir'
         # Navigateur web (Edge piloté).
         - 'mcp:navigateur:*'
         # Bureau : observer seulement (captures, lecture de l'écran, attente).
@@ -170,6 +172,7 @@ endpoints:
       # Toujours confirmées : tout le reste (règle par défaut), et explicitement :
       ask:
         - 'mcp:constellation:bureau_agir_valide'
+        - 'mcp:constellation:regle_ajouter'
         - 'mcp:terminal:*'
         - 'mcp:bureau:Click'
         - 'mcp:bureau:Type'

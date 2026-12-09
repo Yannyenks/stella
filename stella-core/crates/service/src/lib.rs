@@ -30,6 +30,7 @@ use pb::control_server::{Control as ControlApi, ControlServer};
 use pb::desktop_server::{Desktop as DesktopApi, DesktopServer};
 use pb::display_server::{Display as DisplayApi, DisplayServer};
 use pb::mind_server::{Mind as MindApi, MindServer};
+use pb::guard_server::{Guard as GuardApi, GuardServer};
 use pb::health_server::{Health as HealthApi, HealthServer};
 use pb::journal_server::{Journal as JournalApi, JournalServer};
 
@@ -48,6 +49,9 @@ pub struct Core {
     /// Places des agents (ordonnanceur) et empreintes des dernières perceptions.
     scheduler: Mutex<stella_scheduler::Scheduler>,
     perceived: Mutex<std::collections::HashMap<u64, u64>>,
+    /// Sauvegardes des fichiers avant modification (chiffrées) : dossier et clé AES-256.
+    snapshots: std::path::PathBuf,
+    snapshot_key: [u8; 32],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -73,9 +77,21 @@ fn method_name(m: InjectionMethod) -> &'static str {
 
 impl Core {
     pub fn new(journal: Journal, drivers: Drivers) -> Arc<Self> {
+        let dir = std::env::temp_dir().join(format!("stella-sauvegardes-{}", std::process::id()));
+        Self::with_storage(journal, drivers, dir, rand_key())
+    }
+
+    /// Core avec un dossier de sauvegardes de fichiers et sa clé de chiffrement.
+    pub fn with_storage(journal: Journal, drivers: Drivers, snapshots: std::path::PathBuf, snapshot_key: [u8; 32]) -> Arc<Self> {
         let (events, _) = broadcast::channel(512);
+        // Règles de l'utilisateur conservées entre deux démarrages.
+        let mut arbiter = Arbiter::default();
+        match journal.load_policies() {
+            Ok(policies) => policies.into_iter().for_each(|p| arbiter.upsert_policy(p)),
+            Err(e) => warn!(error = %e, "règles illisibles"),
+        }
         Arc::new(Self {
-            arbiter: Mutex::new(Arbiter::default()),
+            arbiter: Mutex::new(arbiter),
             journal: Mutex::new(journal),
             drivers,
             human: Mutex::new(HumanState::default()),
@@ -86,6 +102,8 @@ impl Core {
             agents: Mutex::new(Default::default()),
             scheduler: Mutex::new(stella_scheduler::Scheduler::for_this_machine()),
             perceived: Mutex::new(Default::default()),
+            snapshots,
+            snapshot_key,
         })
     }
 
@@ -134,8 +152,14 @@ impl Core {
 
     /// Décide, journalise puis exécute une action.
     pub fn submit(&self, mut action: Action) -> Result<pb::SubmitReply, Status> {
+        if action.op == "fill_secret" {
+            // Le journal et l'agent ne connaissent que le NOM de l'entrée, jamais sa valeur.
+            action.args.remove("value");
+            action.reversible = false;
+            action.inverse = None;
+        }
         // L'inverse est déduit de l'état réel lu avant l'action, pas de ce qu'annonce l'agent.
-        if !self.halted.load(Ordering::SeqCst) {
+        if !self.halted.load(Ordering::SeqCst) && action.op != "fill_secret" {
             match self.drivers.input.capture_inverse(&action) {
                 Ok(Some(inverse)) => {
                     action.inverse = Some(inverse);
@@ -168,6 +192,11 @@ impl Core {
                 reply.decision = if matches!(decision, Decision::Deny { .. }) { "deny" } else { "ask" }.into();
                 reply.reason = reason.clone();
                 reply.status = "refused".into();
+                if matches!(decision, Decision::Ask { .. }) {
+                    // Demande d'accord : une carte s'affiche, l'agent attend la réponse.
+                    reply.permission_id = lock(&self.journal)?.open_permission(&action_id, &action, reason).map_err(|e| Status::internal(e.to_string()))?;
+                    self.emit("permission", serde_json::json!({ "id": reply.permission_id, "agent": action.agent, "intent": action.intent, "reason": reason }).to_string());
+                }
             }
             Decision::Allow { method } => {
                 reply.decision = "allow".into();
@@ -175,6 +204,8 @@ impl Core {
                 // Arrêt d'urgence survenu entre la décision et l'exécution : on n'injecte pas.
                 let outcome = if self.halted.load(Ordering::SeqCst) {
                     Err(stella_drivers::DriverError::Halted)
+                } else if action.op == "fill_secret" {
+                    self.fill_secret(&action, *method)
                 } else {
                     self.drivers.input.inject(&action, *method)
                 };
@@ -202,10 +233,106 @@ impl Core {
                     }
                     Err(e) => (ActionStatus::Failed, e.to_string()),
                 };
+                if status == ActionStatus::Executed {
+                    if let Some(window) = action.target.window {
+                        self.thumbnail_later(action_id.clone(), window);
+                    }
+                }
                 return self.finish_with_point(action, reply, action_id, status, detail, point);
             }
         }
         self.finish_with_point(action, reply, action_id, ActionStatus::Refused, String::new(), None)
+    }
+
+    /// Saisit un secret du coffre dans un champ. La valeur ne quitte pas cette fonction :
+    /// ni le journal, ni l'agent, ni les journaux techniques ne la voient.
+    fn fill_secret(&self, action: &Action, method: InjectionMethod) -> Result<stella_drivers::Outcome, stella_drivers::DriverError> {
+        let vault = self.drivers.vault.as_ref().ok_or_else(|| stella_drivers::DriverError::Unsupported("coffre indisponible sur ce poste".into()))?;
+        let name = action.args.get("secret").ok_or_else(|| stella_drivers::DriverError::NotFound("nom de l'entrée du coffre (args.secret)".into()))?;
+        let secret = vault.get(name)?;
+        let mut transient = action.clone();
+        transient.op = "set_value".into();
+        transient.args.insert("value".into(), secret);
+        let result = self.drivers.input.inject(&transient, method);
+        drop(transient);
+        result.map(|o| stella_drivers::Outcome { observed: Some("•••• (secret saisi)".into()), point: o.point })
+    }
+
+    /// Petite image de la fenêtre après l'action, pour la frise (en arrière-plan).
+    fn thumbnail_later(&self, action_id: String, window: u64) {
+        let frame = self.drivers.capture.capture_window(window, 320);
+        if let Ok(frame) = frame {
+            if !frame.data.is_empty() {
+                if let Ok(mut journal) = self.journal.lock() {
+                    let _ = journal.save_thumbnail(&action_id, &frame.data);
+                }
+            }
+        }
+    }
+
+    /// Sauvegarde chiffrée d'un fichier avant modification ; l'inverse (« restore_file ») la remet.
+    pub fn snapshot_file(&self, path: &str, agent: &str, intent: &str) -> Result<pb::SnapshotReply, Status> {
+        use aes_gcm::aead::{Aead, KeyInit};
+        let file = std::path::Path::new(path);
+        let existed = file.is_file();
+        let mut args = std::collections::BTreeMap::new();
+        args.insert("path".to_string(), path.to_string());
+        args.insert("existed".to_string(), existed.to_string());
+        if existed {
+            let meta = std::fs::metadata(file).map_err(|e| Status::unavailable(e.to_string()))?;
+            if meta.len() > 100 * 1024 * 1024 {
+                return Err(Status::failed_precondition("fichier trop volumineux pour une sauvegarde (plus de 100 Mo)"));
+            }
+            let data = std::fs::read(file).map_err(|e| Status::unavailable(e.to_string()))?;
+            let cipher = aes_gcm::Aes256Gcm::new_from_slice(&self.snapshot_key).map_err(|_| Status::internal("clé"))?;
+            let nonce: [u8; 12] = rand::random();
+            let mut sealed = nonce.to_vec();
+            sealed.extend(cipher.encrypt(aes_gcm::Nonce::from_slice(&nonce), data.as_slice()).map_err(|_| Status::internal("chiffrement"))?);
+            std::fs::create_dir_all(&self.snapshots).map_err(|e| Status::unavailable(e.to_string()))?;
+            let name = format!("{}.sauvegarde", uuid_like());
+            std::fs::write(self.snapshots.join(&name), sealed).map_err(|e| Status::unavailable(e.to_string()))?;
+            args.insert("snapshot".to_string(), name);
+        }
+        let target = stella_types::Target { path: Some(path.to_string()), ..Default::default() };
+        let action = Action {
+            agent: agent.to_string(),
+            screen: "real".into(),
+            level: stella_types::Level::System,
+            target: target.clone(),
+            op: "snapshot_file".into(),
+            args: Default::default(),
+            intent: if intent.is_empty() { format!("Sauvegarde avant modification de {path}") } else { intent.to_string() },
+            reversible: true,
+            inverse: Some(stella_types::InverseOp { op: "restore_file".into(), target, args }),
+            external_effect: false,
+            approval_id: None,
+        };
+        let decision = Decision::Allow { method: InjectionMethod::Semantic };
+        let mut journal = lock(&self.journal)?;
+        let id = journal.plan(&action, &decision).map_err(|e| Status::internal(e.to_string()))?;
+        journal.record(&id, ActionStatus::Executed, "").map_err(|e| Status::internal(e.to_string()))?;
+        Ok(pb::SnapshotReply { action_id: id, existed })
+    }
+
+    /// Remet un fichier dans l'état de sa sauvegarde (ou le supprime s'il n'existait pas).
+    fn restore_file(&self, inverse: &stella_types::InverseOp) -> Result<(), String> {
+        use aes_gcm::aead::{Aead, KeyInit};
+        let path = inverse.args.get("path").ok_or("chemin manquant")?;
+        if inverse.args.get("existed").map(String::as_str) != Some("true") {
+            return match std::fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e.to_string()),
+            };
+        }
+        let name = inverse.args.get("snapshot").ok_or("sauvegarde manquante")?;
+        let sealed = std::fs::read(self.snapshots.join(name)).map_err(|e| e.to_string())?;
+        if sealed.len() < 12 {
+            return Err("sauvegarde abîmée".into());
+        }
+        let cipher = aes_gcm::Aes256Gcm::new_from_slice(&self.snapshot_key).map_err(|_| "clé")?;
+        let data = cipher.decrypt(aes_gcm::Nonce::from_slice(&sealed[..12]), &sealed[12..]).map_err(|_| "sauvegarde illisible (clé différente)")?;
+        std::fs::write(path, data).map_err(|e| e.to_string())
     }
 
     /// Statut au journal, suivi de l'agent, événement diffusé.
@@ -274,6 +401,7 @@ impl ArbiterApi for Service {
     async fn set_policy(&self, request: Request<pb::PolicyRequest>) -> Result<Response<pb::PolicyList>, Status> {
         let policy: Policy = serde_json::from_str(&request.into_inner().policy_json)
             .map_err(|e| Status::invalid_argument(format!("politique invalide : {e}")))?;
+        lock(&self.0.journal)?.save_policy(&policy).map_err(|e| Status::internal(e.to_string()))?;
         let reply = {
             let mut arbiter = lock(&self.0.arbiter)?;
             arbiter.upsert_policy(policy.clone());
@@ -290,6 +418,7 @@ impl ArbiterApi for Service {
         if !arbiter.remove_policy(&id) {
             return Err(Status::not_found(format!("politique inconnue : {id}")));
         }
+        lock(&self.0.journal)?.delete_policy(&id).map_err(|e| Status::internal(e.to_string()))?;
         Ok(Response::new(policies_reply(&arbiter)))
     }
 
@@ -352,7 +481,12 @@ impl JournalApi for Service {
                 lock(&core.journal)?.rewind_plan(agent.as_deref(), req.since_ms).map_err(|e| Status::internal(e.to_string()))?;
             let mut reply = pb::RewindReply { irreversible_ids: irreversible, ..Default::default() };
             for step in steps {
-                match core.drivers.input.revert(&step.inverse) {
+                let result = if step.inverse.op == "restore_file" {
+                    core.restore_file(&step.inverse).map(|_| stella_drivers::Outcome { observed: None, point: None }).map_err(stella_drivers::DriverError::System)
+                } else {
+                    core.drivers.input.revert(&step.inverse)
+                };
+                match result {
                     Ok(_) => {
                         lock(&core.journal)?.record(&step.action_id, ActionStatus::Rewound, "").map_err(|e| Status::internal(e.to_string()))?;
                         reply.rewound += 1;
@@ -568,6 +702,88 @@ impl MindApi for Service {
     }
 }
 
+fn rand_key() -> [u8; 32] {
+    rand::random()
+}
+
+fn uuid_like() -> String {
+    let bytes: [u8; 16] = rand::random();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn vault_names(core: &Core) -> Result<pb::VaultNames, Status> {
+    let vault = core.drivers.vault.as_ref().ok_or_else(|| Status::unavailable("coffre indisponible sur ce poste"))?;
+    Ok(pb::VaultNames { names: vault.names().map_err(|e| Status::unavailable(e.to_string()))? })
+}
+
+#[tonic::async_trait]
+impl GuardApi for Service {
+    async fn permissions(&self, _: Request<pb::Empty>) -> Result<Response<pb::PermissionList>, Status> {
+        let list = lock(&self.0.journal)?.permissions(true).map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(pb::PermissionList { permissions_json: serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()) }))
+    }
+
+    /// Réponse de l'utilisateur. « Autoriser » exécute l'action, avec la trace de son accord.
+    async fn answer(&self, request: Request<pb::PermissionAnswer>) -> Result<Response<pb::SubmitReply>, Status> {
+        let req = request.into_inner();
+        let answered = lock(&self.0.journal)?.answer_permission(&req.id, req.approve).map_err(|e| Status::internal(e.to_string()))?;
+        let Some(permission) = answered else {
+            return Err(Status::failed_precondition("demande inconnue ou déjà répondue"));
+        };
+        self.0.emit("permission_answer", serde_json::json!({ "id": req.id, "approve": req.approve }).to_string());
+        if !req.approve {
+            info!(id = %req.id, agent = %permission.agent, "accord refusé par l'utilisateur");
+            return Ok(Response::new(pb::SubmitReply { decision: "deny".into(), status: "refused".into(), reason: "Refusé par l'utilisateur.".into(), ..Default::default() }));
+        }
+        let mut action = permission.action;
+        action.approval_id = Some(format!("utilisateur:{}", req.id));
+        let core = self.0.clone();
+        let reply = tokio::task::spawn_blocking(move || core.submit(action)).await.map_err(|_| Status::internal("exécution interrompue"))??;
+        Ok(Response::new(reply))
+    }
+
+    async fn permission_status(&self, request: Request<pb::PermissionId>) -> Result<Response<pb::PermissionState>, Status> {
+        let id = request.into_inner().id;
+        let status = lock(&self.0.journal)?.permission_status(&id).map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(pb::PermissionState { status: status.unwrap_or_else(|| "unknown".into()) }))
+    }
+
+    async fn action_thumbnail(&self, request: Request<pb::ActionRef>) -> Result<Response<pb::Thumbnail>, Status> {
+        let id = request.into_inner().id;
+        let jpeg = lock(&self.0.journal)?.thumbnail(&id).map_err(|e| Status::internal(e.to_string()))?.unwrap_or_default();
+        Ok(Response::new(pb::Thumbnail { jpeg }))
+    }
+
+    async fn snapshot_file(&self, request: Request<pb::SnapshotRequest>) -> Result<Response<pb::SnapshotReply>, Status> {
+        let req = request.into_inner();
+        let core = self.0.clone();
+        let reply = tokio::task::spawn_blocking(move || core.snapshot_file(&req.path, &req.agent, &req.intent))
+            .await
+            .map_err(|_| Status::internal("sauvegarde interrompue"))??;
+        Ok(Response::new(reply))
+    }
+
+    async fn vault_list(&self, _: Request<pb::Empty>) -> Result<Response<pb::VaultNames>, Status> {
+        Ok(Response::new(vault_names(&self.0)?))
+    }
+
+    /// Enregistrement d'un secret par l'utilisateur (écran Coffre) : la valeur n'est jamais renvoyée.
+    async fn vault_put(&self, request: Request<pb::VaultEntry>) -> Result<Response<pb::VaultNames>, Status> {
+        let req = request.into_inner();
+        let vault = self.0.drivers.vault.as_ref().ok_or_else(|| Status::unavailable("coffre indisponible sur ce poste"))?;
+        vault.put(&req.name, &req.secret).map_err(|e| Status::invalid_argument(e.to_string()))?;
+        info!(name = %req.name, "entrée du coffre enregistrée");
+        Ok(Response::new(vault_names(&self.0)?))
+    }
+
+    async fn vault_delete(&self, request: Request<pb::VaultEntry>) -> Result<Response<pb::VaultNames>, Status> {
+        let req = request.into_inner();
+        let vault = self.0.drivers.vault.as_ref().ok_or_else(|| Status::unavailable("coffre indisponible sur ce poste"))?;
+        vault.delete(&req.name).map_err(|e| Status::not_found(e.to_string()))?;
+        Ok(Response::new(vault_names(&self.0)?))
+    }
+}
+
 #[tonic::async_trait]
 impl HealthApi for Service {
     async fn check(&self, _: Request<pb::Empty>) -> Result<Response<pb::HealthReply>, Status> {
@@ -589,5 +805,6 @@ pub fn router(core: Arc<Core>) -> tonic::transport::server::Router {
         .add_service(DesktopServer::new(Service(core.clone())))
         .add_service(DisplayServer::new(Service(core.clone())))
         .add_service(MindServer::new(Service(core.clone())))
+        .add_service(GuardServer::new(Service(core.clone())))
         .add_service(HealthServer::new(Service(core)))
 }

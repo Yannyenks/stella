@@ -9,6 +9,7 @@ const {
   setControlAccess,
   takeoverAllActive,
   applyControlCommand,
+  setFileSnapshotter,
 } = require('@librechat/api');
 const { requireJwtAuth } = require('~/server/middleware');
 
@@ -44,6 +45,11 @@ function followCore() {
     .catch(() => setTimeout(followCore, 5000).unref());
 }
 followCore();
+
+// Fichiers modifiés par les agents : sauvegarde chiffrée dans stella-core avant écriture.
+if (core && process.env.NODE_ENV !== 'test') {
+  setFileSnapshotter((file, agent, intent) => core.snapshotFile(file, { agent, intent }));
+}
 
 /** Répercute une commande du Mode contrôle sur stella-core (sans bloquer la réponse). */
 function mirrorToCore(command) {
@@ -185,5 +191,150 @@ router.post('/constellation/window/:window', hostOnly, async (req, res) => {
     res.status(409).json({ message: error.message });
   }
 });
+
+// ── Phase 4 : contrôle utilisateur (frise, demandes d'accord, règles, coffre) ──
+const coreCall = (handler) => async (req, res) => {
+  if (!core) return res.status(503).json({ message: 'Arbitre stella-core indisponible.' });
+  try {
+    await handler(req, res);
+  } catch (error) {
+    const status = error.code === 5 ? 404 : error.code === 3 || error.code === 9 ? 400 : 503;
+    res.status(status).json({ message: error.message });
+  }
+};
+
+/** Frise : les dernières actions (sans valeurs saisies trop longues). */
+router.get(
+  '/constellation/timeline',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 80, 1), 300);
+    const entries = await core.journal({ agent: String(req.query.agent || ''), limit });
+    res.set('Cache-Control', 'no-store').json(
+      entries.map((e) => ({
+        id: e.id,
+        at: e.at_ms,
+        agent: e.action?.agent,
+        app: e.action?.target?.app,
+        op: e.action?.op,
+        intent: e.action?.intent,
+        status: e.status,
+        detail: e.detail,
+        reversible: Boolean(e.inverse),
+        approvedBy: e.action?.approval_id?.startsWith('utilisateur:') ? 'utilisateur' : undefined,
+      })),
+    );
+  }),
+);
+
+router.get(
+  '/constellation/thumbnail/:id',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const jpeg = await core.thumbnail(String(req.params.id));
+    if (!jpeg?.length) return res.sendStatus(404);
+    res.set('Cache-Control', 'private, max-age=3600').type('image/jpeg').send(Buffer.from(jpeg));
+  }),
+);
+
+/** « Revenir à cet instant » : défait, dans l'ordre inverse, tout ce qui a suivi. */
+router.post(
+  '/constellation/rewind',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const sinceMs = Number(req.body?.sinceMs);
+    if (!Number.isSafeInteger(sinceMs) || sinceMs <= 0) return res.status(400).json({ message: 'Instant invalide.' });
+    const reply = await core.rewind({ agent: String(req.body?.agent || ''), sinceMs });
+    res.json(reply);
+  }),
+);
+
+router.get(
+  '/constellation/permissions',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const list = await core.permissions();
+    res.set('Cache-Control', 'no-store').json(
+      list.map((p) => ({
+        id: p.id,
+        agent: p.agent,
+        createdMs: p.created_ms,
+        reason: p.reason,
+        intent: p.action?.intent,
+        app: p.action?.target?.app,
+        op: p.action?.op,
+        external: Boolean(p.action?.external_effect),
+      })),
+    );
+  }),
+);
+
+router.post(
+  '/constellation/permissions/:id',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const reply = await core.answer(String(req.params.id), req.body?.approve === true);
+    res.json({ decision: reply.decision, status: reply.status, reason: reply.reason });
+  }),
+);
+
+router.get(
+  '/constellation/policies',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const reply = await core.listPolicies();
+    res.set('Cache-Control', 'no-store').json((reply.policyJson || []).map((p) => JSON.parse(p)));
+  }),
+);
+
+const SCOPES = new Set(['folder', 'app', 'site', 'operation']);
+const LEVELS = new Set(['allow', 'ask', 'deny']);
+router.post(
+  '/constellation/policies',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const { kind, value, level } = req.body ?? {};
+    if (!SCOPES.has(kind) || !LEVELS.has(level) || typeof value !== 'string' || !value.trim() || value.length > 300) {
+      return res.status(400).json({ message: 'Règle invalide.' });
+    }
+    const id = `${kind}-${value}`.toLowerCase().replace(/[^a-z0-9.-]+/g, '-').slice(0, 80);
+    const reply = await core.setPolicy({ id, scope: { kind, value: value.trim() }, level });
+    res.json((reply.policyJson || []).map((p) => JSON.parse(p)));
+  }),
+);
+
+router.delete(
+  '/constellation/policies/:id',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const reply = await core.removePolicy(String(req.params.id));
+    res.json((reply.policyJson || []).map((p) => JSON.parse(p)));
+  }),
+);
+
+/** Coffre : la valeur d'un secret entre une fois (enregistrement) et ne ressort jamais. */
+router.get(
+  '/constellation/vault',
+  hostOnly,
+  coreCall(async (req, res) => res.set('Cache-Control', 'no-store').json(await core.vaultList())),
+);
+
+router.post(
+  '/constellation/vault',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const { name, secret } = req.body ?? {};
+    if (typeof name !== 'string' || typeof secret !== 'string' || !secret || secret.length > 4096) {
+      return res.status(400).json({ message: 'Entrée invalide.' });
+    }
+    res.json(await core.vaultPut(name.trim(), secret));
+  }),
+);
+
+router.delete(
+  '/constellation/vault/:name',
+  hostOnly,
+  coreCall(async (req, res) => res.json(await core.vaultDelete(String(req.params.name)))),
+);
 
 module.exports = router;

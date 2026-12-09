@@ -69,6 +69,28 @@ fn parse_args() -> Result<Args, String> {
 }
 
 #[cfg(windows)]
+fn journal_key(data: &std::path::Path) -> Result<[u8; 32], String> {
+    stella_drivers_windows::secure::journal_key(&data.join("journal.cle")).map_err(|e| e.to_string())
+}
+
+/// macOS et Linux : clé dans un fichier lisible par l'utilisateur seul (trousseau en phase 7).
+#[cfg(not(windows))]
+fn journal_key(data: &std::path::Path) -> Result<[u8; 32], String> {
+    let path = data.join("journal.cle");
+    if let Ok(bytes) = std::fs::read(&path) {
+        return bytes.try_into().map_err(|_| "clé du journal invalide".to_string());
+    }
+    let key: [u8; 32] = std::array::from_fn(|i| (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0) >> (i % 16)) as u8);
+    std::fs::write(&path, key).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(key)
+}
+
+#[cfg(windows)]
 fn platform_drivers(core: Arc<OnceLock<Arc<stella_core::Core>>>) -> Result<stella_drivers::Drivers, String> {
     let on_emergency: Arc<dyn Fn(&'static str) + Send + Sync> = Arc::new(move |source| {
         // Appelé depuis le fil des crochets : on rend la main tout de suite.
@@ -109,11 +131,13 @@ async fn main() {
 async fn run() -> Result<(), String> {
     let args = parse_args()?;
     std::fs::create_dir_all(&args.data).map_err(|e| format!("dossier de données {} : {e}", args.data.display()))?;
-    let journal = Journal::open(&args.data.join("journal.db")).map_err(|e| e.to_string())?;
+    // Journal chiffré (AES-256) ; clé protégée par la session Windows (DPAPI).
+    let key = journal_key(&args.data)?;
+    let journal = Journal::open_encrypted(&args.data.join("journal-chiffre.db"), &key).map_err(|e| e.to_string())?;
     // Les crochets d'entrée déclenchent l'arrêt d'urgence : ils ont besoin du Core, créé après eux.
     let core_slot: Arc<OnceLock<Arc<stella_core::Core>>> = Arc::new(OnceLock::new());
     let drivers = if args.fake { FakeDrivers::default().into_drivers() } else { platform_drivers(core_slot.clone())? };
-    let core = stella_core::Core::new(journal, drivers);
+    let core = stella_core::Core::with_storage(journal, drivers, args.data.join("sauvegardes"), key);
     let _ = core_slot.set(core.clone());
     let router = stella_core::router(core);
     info!(version = env!("CARGO_PKG_VERSION"), data = %args.data.display(), "stella-core démarre");

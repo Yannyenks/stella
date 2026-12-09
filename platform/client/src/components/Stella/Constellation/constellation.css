@@ -46,3 +46,58 @@
 @keyframes cst-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .cst-dot { animation: none; } }
 @media (max-width: 600px) { .cst-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Frise (phase 4) */
+.cst-frise { margin-top: 28px; }
+.cst-frise-head h2 { margin: 0; font: 600 20px/1.2 var(--theme-display-font-family, Outfit, Inter, sans-serif); letter-spacing: -0.01em; }
+.cst-frise-head p { margin: 4px 0 12px; color: rgb(var(--text-secondary)); font-size: 13.5px; }
+.cst-frise ol { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid rgba(139, 92, 246, 0.35); }
+.cst-frise li {
+  position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 8px;
+  border-radius: 16px; background: rgb(var(--surface-secondary));
+}
+.cst-frise li::before {
+  content: ''; position: absolute; left: -21px; top: 50%; width: 10px; height: 10px; margin-top: -5px;
+  border-radius: 50%; background: #8b5cf6; box-shadow: 0 0 0 3px rgb(var(--surface-primary));
+}
+.cst-frise li.is-rewound { opacity: 0.6; }
+.cst-frise li.is-rewound::before { background: rgb(var(--text-secondary)); }
+.cst-frise li.is-failed::before, .cst-frise li.is-refused::before { background: #f87171; }
+.cst-thumb { flex: none; width: 96px; aspect-ratio: 16 / 10; border-radius: 10px; object-fit: cover; background: #0e0720; }
+.cst-thumb.is-empty { display: block; background: linear-gradient(135deg, #1a0f33, #0e0720); }
+.cst-frise-body { flex: 1; min-width: 0; }
+.cst-frise-body p { margin: 2px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.cst-frise-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12.5px; color: rgb(var(--text-secondary)); }
+.cst-frise-meta time { font-variant-numeric: tabular-nums; }
+.cst-frise-meta strong { color: rgb(var(--text-primary)); }
+.cst-frise-meta em, .cst-card em { font-style: normal; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(139, 92, 246, 0.14); color: #8b5cf6; }
+.cst-frise-meta em.is-ok { background: rgba(52, 211, 153, 0.14); color: #10b981; }
+.cst-frise li > button {
+  flex: none; border: 0; border-radius: 999px; min-height: 36px; padding: 0 14px; font-weight: 600; font-size: 13px; cursor: pointer;
+  background: rgba(139, 92, 246, 0.14); color: rgb(var(--text-primary));
+}
+.cst-frise li > button:hover { background: #7c3aed; color: #fff; }
+.cst-frise li > button:focus-visible { outline: 2px solid #c4a8ff; outline-offset: 2px; }
+.cst-confirm { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: rgba(8, 3, 20, 0.55); backdrop-filter: blur(6px); }
+.cst-confirm > div { width: min(460px, 100%); border-radius: 24px; padding: 22px; background: #0e0720; color: #efe9ff; box-shadow: 0 0 0 1px rgba(169, 120, 255, 0.25), 0 30px 60px -20px rgba(0, 0, 0, 0.6); }
+.cst-confirm h3 { margin: 0 0 8px; font: 600 18px/1.3 var(--theme-display-font-family, Outfit, Inter, sans-serif); }
+.cst-confirm p { margin: 0 0 14px; font-size: 14px; color: #cfc4ea; }
+.cst-err { color: #fca5a5 !important; }
+
+/* Cartes d'accord, en haut à droite sur toutes les pages */
+.cst-cards { position: fixed; top: 16px; right: 16px; z-index: 70; display: flex; flex-direction: column; gap: 10px; width: min(360px, calc(100vw - 32px)); }
+.cst-card {
+  border-radius: 22px; padding: 14px 16px; background: #0e0720; color: #efe9ff;
+  box-shadow: 0 0 0 1.5px rgba(169, 120, 255, 0.45), 0 24px 50px -20px rgba(28, 11, 61, 0.75);
+  animation: cst-in 0.25s ease-out;
+}
+.cst-card.is-external { box-shadow: 0 0 0 1.5px rgba(250, 204, 21, 0.6), 0 24px 50px -20px rgba(28, 11, 61, 0.75); }
+.cst-card header { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: #cfc4ea; --cst-agent: #a978ff; }
+.cst-card header strong { color: #fff; }
+.cst-card-intent { margin: 8px 0 4px; font: 600 15px/1.35 var(--theme-display-font-family, Outfit, Inter, sans-serif); overflow-wrap: anywhere; }
+.cst-card-why { margin: 0 0 12px; font-size: 12.5px; color: #a99cc8; }
+.cst-card-more { margin: 0; text-align: right; font-size: 12.5px; color: rgb(var(--text-secondary)); }
+.cst-actions button:disabled { opacity: 0.55; cursor: default; }
+@keyframes cst-in { from { opacity: 0; transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { .cst-card { animation: none; } }
+@media (max-width: 600px) { .cst-frise li { flex-wrap: wrap; } .cst-thumb { width: 72px; } }

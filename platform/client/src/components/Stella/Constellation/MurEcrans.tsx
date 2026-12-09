@@ -4,6 +4,7 @@ import { request } from 'librechat-data-provider';
 import OpenSidebar from '~/components/Chat/Menus/OpenSidebar';
 import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
 import { useDocumentTitle } from '~/hooks';
+import Frise from './Frise';
 import './constellation.css';
 
 type AgentWindow = { window: number; title: string; app: string; screen: string };
@@ -135,6 +136,7 @@ export default function MurEcrans() {
         )}
       </section>
       {move.isError && <div className="cst-note">Déplacement impossible : {(move.error as Error)?.message}</div>}
+      {data?.available && <Frise />}
     </div>
   );
 }

@@ -305,6 +305,25 @@ function describe(toolName: string, args: Record<string, unknown> | undefined) {
 
 export class ControlRefusal extends Error {}
 
+/** Outils qui modifient des fichiers : une sauvegarde chiffrée est prise avant, pour le rembobinage. */
+const FILE_WRITES = new Set(['write_file', 'edit_file', 'edit_block', 'move_file', 'write_pdf']);
+type FileSnapshotter = (path: string, agent: string, intent: string) => Promise<unknown>;
+let fileSnapshotter: FileSnapshotter | undefined;
+
+/** Branché par le serveur sur stella-core (SnapshotFile). */
+export function setFileSnapshotter(snapshotter: FileSnapshotter | undefined): void {
+  fileSnapshotter = snapshotter;
+}
+
+function writtenPaths(args: Record<string, unknown> | undefined): string[] {
+  const out: string[] = [];
+  for (const key of ['path', 'file_path', 'source', 'destination']) {
+    const value = args?.[key];
+    if (typeof value === 'string' && value.trim()) out.push(value);
+  }
+  return out;
+}
+
 function waitForChange(state: UserControl, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(done, 5_000);
@@ -400,6 +419,11 @@ export async function guardControlledTool<T>(
   record(state, action);
   for (const listener of listeners) listener(userId);
   try {
+    if (fileSnapshotter && FILE_WRITES.has(toolName.toLowerCase())) {
+      for (const file of writtenPaths(toolArguments)) {
+        await fileSnapshotter(file, 'stella', `Sauvegarde avant : ${label} (${file})`).catch(() => undefined);
+      }
+    }
     const result = await run();
     action.status = 'reussie';
     return result;

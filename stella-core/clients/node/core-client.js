@@ -161,6 +161,20 @@ function createCoreClient({ address = DEFAULT_ADDRESS, tcp, timeoutMs = 5000 } =
     /** Places des agents (ordonnanceur). */
     slots: () => call('Mind', 'Slots', 'Empty', 'SlotStatus').then((r) => JSON.parse(r.statusJson)),
     releaseSlot: (agent) => call('Mind', 'ReleaseSlot', 'AgentId', 'SlotStatus', { agent }).then((r) => JSON.parse(r.statusJson)),
+    /** Demandes d'accord en attente (cartes de l'interface). */
+    permissions: () => call('Guard', 'Permissions', 'Empty', 'PermissionList').then((r) => JSON.parse(r.permissionsJson || '[]')),
+    /** Réponse de l'utilisateur ; « approve » exécute l'action avec la trace de son accord. */
+    answer: (id, approve) => call('Guard', 'Answer', 'PermissionAnswer', 'SubmitReply', { id, approve }),
+    permissionStatus: (id) => call('Guard', 'PermissionStatus', 'PermissionId', 'PermissionState', { id }).then((r) => r.status),
+    /** Miniature JPEG de la fenêtre juste après une action (frise). */
+    thumbnail: (id) => call('Guard', 'ActionThumbnail', 'ActionRef', 'Thumbnail', { id }).then((r) => r.jpeg),
+    /** Sauvegarde chiffrée d'un fichier avant modification ; le rembobinage la remet en place. */
+    snapshotFile: (path, { agent = 'stella', intent = '' } = {}) =>
+      call('Guard', 'SnapshotFile', 'SnapshotRequest', 'SnapshotReply', { path, agent, intent }),
+    /** Coffre : noms seulement. La valeur d'un secret n'est jamais renvoyée. */
+    vaultList: () => call('Guard', 'VaultList', 'Empty', 'VaultNames').then((r) => r.names || []),
+    vaultPut: (name, secret) => call('Guard', 'VaultPut', 'VaultEntry', 'VaultNames', { name, secret }).then((r) => r.names || []),
+    vaultDelete: (name) => call('Guard', 'VaultDelete', 'VaultEntry', 'VaultNames', { name }).then((r) => r.names || []),
     close: () => session?.close(),
   };
 }

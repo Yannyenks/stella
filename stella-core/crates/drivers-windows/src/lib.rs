@@ -22,6 +22,8 @@ pub mod office;
 #[cfg(windows)]
 pub mod perception;
 #[cfg(windows)]
+pub mod secure;
+#[cfg(windows)]
 pub mod uia;
 #[cfg(windows)]
 mod util;
@@ -45,5 +47,6 @@ pub fn windows_drivers(on_emergency: std::sync::Arc<dyn Fn(&'static str) + Send 
         // Instantanés : phase 5.
         snapshot: Box::new(fake),
         human: Some(Box::new(monitor)),
+        vault: Some(Box::new(secure::WindowsVault)),
     })
 }
