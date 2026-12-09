@@ -1,0 +1,3 @@
+# Écoute des mots-clés de l'orbe (voice/mot_cle.py) : installée à la demande par uv.
+vosk==0.3.45
+sounddevice==0.5.1

@@ -71,6 +71,7 @@ function layout({ packaged, resourcesPath, userData, devRoot }) {
   const data = path.join(userData, 'donnees');
   return {
     packaged,
+    userData,
     root: res,
     app: path.join(res, 'platform'),
     bin: { pg: path.join(res, 'runtime', 'pgsql', 'bin'), mongo: path.join(res, 'runtime', 'mongodb', 'bin'), node: path.join(res, 'runtime', 'node', exe('node')) },
@@ -192,6 +193,13 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
     if (L.packaged) {
       env.CONFIG_PATH = writeConfig(L);
       env.STELLA_SEED_AGENTS = path.join(L.root, 'seed', 'agents.json');
+      // Orbe vocal : modèle livré ; petit environnement Python installé à la demande par uv.
+      env.STELLA_VOSK_MODEL = path.join(L.root, 'runtime', 'vosk', 'vosk-model-small-fr-0.22');
+      env.STELLA_KEYWORD_SCRIPT = path.join(L.voiceDir, 'mot_cle.py');
+      env.STELLA_KEYWORD_REQUIREMENTS = path.join(L.voiceDir, 'ecoute-requirements.txt');
+      env.STELLA_KEYWORD_VENV = path.join(L.userData, 'ecoute');
+      env.STELLA_VOICE_PYTHON = path.join(L.userData, 'ecoute', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+      env.STELLA_UV = path.join(L.root, 'runtime', 'uv', process.platform === 'win32' ? 'uv.exe' : 'uv');
       // Node.js et uv livrés avec STELLA : utilisés par les outils (serveurs MCP).
       const extra = [path.dirname(L.bin.node), path.join(L.root, 'runtime', 'uv')];
       const key = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') || 'PATH';

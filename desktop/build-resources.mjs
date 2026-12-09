@@ -144,6 +144,12 @@ step('outils de Stella (fichiers, terminal, navigateur, missions, documents)', (
   copy(path.join(root, 'voice'), path.join(stage, 'voice'), { excludeDirs: ['cache', '__pycache__'], excludeFiles: ['essai*.wav', 'test-serveur.mp3', 'stella-complete.wav', 'essai.py'] });
 });
 
+step('écoute des mots-clés de l’orbe (modèle Vosk, hors ligne)', () => {
+  const model = path.join(root, '.runtime', 'voice', 'modeles', 'vosk-model-small-fr-0.22');
+  if (!fs.existsSync(path.join(model, 'am', 'final.mdl'))) throw new Error('modèle vocal absent : lancer « node fetch-runtime.mjs »');
+  copy(model, path.join(stage, 'runtime', 'vosk', 'vosk-model-small-fr-0.22'), { excludeFiles: ['README'] });
+});
+
 // Contrôle final : aucun secret connu de la machine de développement dans le contenu préparé.
 step('contrôle des secrets', () => {
   const envFile = path.join(root, 'platform', '.env');

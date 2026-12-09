@@ -1,5 +1,6 @@
 // Télécharge, pour le système de la machine de fabrication, les composants livrés avec STELLA :
-// PostgreSQL 16, MongoDB et les outils MCP (fichiers, terminal, navigateur). Résultat dans ../.runtime,
+// PostgreSQL 16, MongoDB, les outils MCP (fichiers, terminal, navigateur) et le petit modèle vocal
+// français de l'orbe (Vosk). Résultat dans ../.runtime,
 // la même disposition que sur la machine de développement, puis lu par build-resources.mjs.
 //
 // Versions : STELLA_MONGO_VERSION (8.2.6), STELLA_PG_WINDOWS (16.16-1), PostgreSQL macOS/Linux :
@@ -77,6 +78,17 @@ async function mongo() {
   console.log(`MongoDB ${MONGO}`);
 }
 
+/** Modèle Vosk de l'écoute des mots-clés (« stop », « autoriser », « refuser »), 41 Mo. */
+const VOSK_MODEL = 'vosk-model-small-fr-0.22';
+async function voskModel() {
+  const target = path.join(rt, 'voice', 'modeles');
+  if (fs.existsSync(path.join(target, VOSK_MODEL, 'am', 'final.mdl'))) return console.log('Modèle vocal déjà présent');
+  const zip = await download(`https://alphacephei.com/vosk/models/${VOSK_MODEL}.zip`, 'vosk.zip');
+  extract(zip, target);
+  if (!fs.existsSync(path.join(target, VOSK_MODEL, 'am', 'final.mdl'))) throw new Error('Modèle vocal incomplet');
+  console.log('Modèle vocal prêt');
+}
+
 function mcpTools() {
   const target = path.join(rt, 'mcp');
   fs.mkdirSync(target, { recursive: true });
@@ -87,6 +99,7 @@ function mcpTools() {
 
 await postgres();
 await mongo();
+await voskModel();
 mcpTools();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`Composants prêts dans ${rt}`);

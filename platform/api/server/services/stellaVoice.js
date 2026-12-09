@@ -18,6 +18,10 @@ const PYTHON =
   process.env.STELLA_VOICE_PYTHON || path.join(ROOT, '.runtime', 'voice', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 const SCRIPT = process.env.STELLA_KEYWORD_SCRIPT || path.join(ROOT, 'voice', 'mot_cle.py');
 const MODEL = process.env.STELLA_VOSK_MODEL || path.join(ROOT, '.runtime', 'voice', 'modeles', 'vosk-model-small-fr-0.22');
+// Installation livrée : l'environnement Python de l'écoute est créé à la demande par uv.
+const UV = process.env.STELLA_UV;
+const VENV = process.env.STELLA_KEYWORD_VENV;
+const REQUIREMENTS = process.env.STELLA_KEYWORD_REQUIREMENTS || path.join(ROOT, 'voice', 'ecoute-requirements.txt');
 const PREFS = () => process.env.STELLA_VOICE_PREFS || path.join(os.homedir(), '.stella', 'voix.json');
 
 function createVoiceControl({ getCore, onStop, publish, onSpotter }) {
@@ -25,8 +29,13 @@ function createVoiceControl({ getCore, onStop, publish, onSpotter }) {
   let wanted = false;
   let restartTimer = null;
 
-  const available = () => fs.existsSync(PYTHON) && fs.existsSync(SCRIPT) && fs.existsSync(MODEL);
-  const state = () => ({ available: available(), listening: Boolean(proc), wanted });
+  let installing = null; // promesse de l'installation en cours
+  let installError = null;
+
+  const installable = () => Boolean(UV && VENV && fs.existsSync(UV) && fs.existsSync(REQUIREMENTS));
+  const ready = () => fs.existsSync(PYTHON) && fs.existsSync(SCRIPT) && fs.existsSync(MODEL);
+  const available = () => fs.existsSync(SCRIPT) && fs.existsSync(MODEL) && (fs.existsSync(PYTHON) || installable());
+  const state = () => ({ available: available(), listening: Boolean(proc), wanted, installing: Boolean(installing), error: installError });
   const announce = () => publish('voice', { state: state() });
 
   function save() {
@@ -58,8 +67,43 @@ function createVoiceControl({ getCore, onStop, publish, onSpotter }) {
     publish('voice', { heard: word.commande, answered: pending[0].id });
   }
 
+  /** Premier usage sur une installation : Python, Vosk et sounddevice (environ 15 Mo) via uv. */
+  function install() {
+    if (installing) return installing;
+    const run = (args) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(UV, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+        let errors = '';
+        child.stderr.on('data', (d) => (errors = (errors + d).slice(-1500)));
+        child.on('error', reject);
+        child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(errors.trim().split('\n').pop() || `code ${code}`))));
+      });
+    installError = null;
+    installing = (async () => {
+      logger.info('[STELLA] installation de l’écoute vocale (première utilisation)');
+      await run(['venv', VENV, '--python', '3.11', '--quiet']);
+      await run(['pip', 'install', '--python', PYTHON, '--quiet', '-r', REQUIREMENTS]);
+      if (!fs.existsSync(PYTHON)) throw new Error('environnement Python introuvable après installation');
+    })()
+      .catch((error) => {
+        installError = `Installation de l’écoute impossible : ${error.message}`;
+        logger.warn(`[STELLA] ${installError}`);
+        throw error;
+      })
+      .finally(() => {
+        installing = null;
+        announce();
+      });
+    announce();
+    return installing;
+  }
+
   function start() {
-    if (proc || !available()) return;
+    if (proc) return;
+    if (!ready()) {
+      if (installable() && !fs.existsSync(PYTHON)) install().then(() => wanted && start(), () => undefined);
+      return;
+    }
     // Tests : un enregistrement rejoué au rythme réel remplace le micro.
     const input = process.env.STELLA_KEYWORD_FILE ? ['--fichier', process.env.STELLA_KEYWORD_FILE] : ['--micro'];
     proc = spawn(PYTHON, [SCRIPT, '--modele', MODEL, ...input], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -97,6 +141,7 @@ function createVoiceControl({ getCore, onStop, publish, onSpotter }) {
 
   return {
     state,
+    install,
     /** Active ou coupe l'écoute du micro (choix de l'utilisateur, conservé). */
     setListening(value) {
       wanted = Boolean(value);
@@ -118,4 +163,4 @@ function createVoiceControl({ getCore, onStop, publish, onSpotter }) {
   };
 }
 
-module.exports = { createVoiceControl, MODEL, SCRIPT, PYTHON };
+module.exports = { createVoiceControl, MODEL, SCRIPT, PYTHON, VENV, UV };
