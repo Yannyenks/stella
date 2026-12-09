@@ -11,6 +11,7 @@ import {
 } from './useStellaControl';
 import type { ControlAccess, ControlMode, ControlState, MissionStep } from './useStellaControl';
 import GuardSettings from './GuardSettings';
+import RemoteAccess from './RemoteAccess';
 import './control.css';
 
 const STATUS: Record<ControlMode, string> = {
@@ -376,6 +377,7 @@ export default function ControlPage() {
         </div>
       </section>
       <GuardSettings />
+      <RemoteAccess />
     </div>
   );
 }

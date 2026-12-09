@@ -597,6 +597,9 @@ const startServer = async () => {
       process.exit(1);
     }
 
+    // STELLA : canal en direct du tableau de bord Constellation (événements et images).
+    routes.stella.attachLive?.(server);
+
     // STELLA : agents de base d'une installation neuve (application de bureau).
     require('~/server/services/stellaSeed').startStellaSeed();
 

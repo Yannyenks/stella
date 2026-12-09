@@ -30,3 +30,8 @@ desktop/test-*.js
 
 # stella-core (Rust)
 stella-core/target/
+
+# Enregistrements de test faits avec la voix de STELLA (même confidentialité que la voix de référence)
+desktop/test/fixtures/voix/
+# Journaux créés par les tests qui chargent les services de la plateforme
+desktop/logs/

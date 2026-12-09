@@ -13,6 +13,9 @@ const {
   setProtectedFolders,
 } = require('@librechat/api');
 const { requireJwtAuth } = require('~/server/middleware');
+const { attachLive, issueTicket, publish } = require('~/server/services/stellaLive');
+const { createVoiceControl } = require('~/server/services/stellaVoice');
+const { createRemote } = require('~/server/services/stellaRemote');
 
 /**
  * STELLA : mode contrôle machine. État de la session (Stella a la main, en pause, vous avez la
@@ -389,4 +392,50 @@ router.delete(
   coreCall(async (req, res) => res.json(await core.vaultDelete(String(req.params.name)))),
 );
 
+// Orbe vocal : « stop » (arrêt d'urgence), « autoriser » / « refuser » (carte d'accord unique).
+const voice = createVoiceControl({
+  getCore: () => core,
+  onStop: () => takeoverAllActive(),
+  publish,
+});
+if (process.env.NODE_ENV !== 'test') voice.restore();
+process.once('exit', () => voice.shutdown());
+
+router.get('/constellation/voice', hostOnly, (req, res) => res.set('Cache-Control', 'no-store').json(voice.state()));
+router.post('/constellation/voice', hostOnly, (req, res) => res.json(voice.setListening(req.body?.listen === true)));
+
+// Accès à distance chiffré (mTLS) : désactivé par défaut, appareils appairés un par un et révocables.
+const remote = createRemote();
+if (process.env.NODE_ENV !== 'test') remote.restore();
+process.once('exit', () => remote.stop());
+
+router.get('/remote', hostOnly, (req, res) => res.set('Cache-Control', 'no-store').json(remote.status()));
+router.post('/remote', hostOnly, (req, res) => {
+  try {
+    remote.setEnabled(req.body?.enabled === true);
+    res.json(remote.status());
+  } catch (error) {
+    res.status(500).json({ message: `Accès à distance impossible : ${error.message}` });
+  }
+});
+router.post('/remote/pair', hostOnly, async (req, res) => {
+  try {
+    // Le code et le QR ne sont montrés qu'ici, une seule fois.
+    res.set('Cache-Control', 'no-store').json(await remote.pair(req.body?.name));
+  } catch (error) {
+    res.status(500).json({ message: `Appairage impossible : ${error.message}` });
+  }
+});
+router.delete('/remote/devices/:id', hostOnly, (req, res) => {
+  if (!remote.revoke(String(req.params.id))) return res.status(404).json({ message: 'Appareil inconnu.' });
+  res.json(remote.status());
+});
+
+/** Ticket d'ouverture du canal en direct (WebSocket) : usage unique, 30 secondes. */
+router.post('/constellation/ticket', hostOnly, (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ticket: issueTicket(String(req.user.id)), path: '/api/stella/live' });
+});
+
 module.exports = router;
+/** Appelé au démarrage du serveur HTTP : canal en direct du tableau de bord. */
+module.exports.attachLive = (server) => attachLive(server, () => core);

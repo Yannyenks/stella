@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { request } from 'librechat-data-provider';
 
-type Step = {
+export type Step = {
   id: string;
   at: number;
   agent: string;
@@ -26,7 +26,7 @@ const time = (ms: number) => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2
 const label = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
 /** Miniature chargée à la demande, avec l'authentification de la session (jamais d'URL directe). */
-function Thumb({ id }: { id: string }) {
+export function Thumb({ id }: { id: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let url: string | null = null;
@@ -48,17 +48,17 @@ function Thumb({ id }: { id: string }) {
 }
 
 /** Frise des actions des agents : chaque étape peut être défaite, ainsi que tout ce qui a suivi. */
-export default function Frise() {
+export default function Frise({ agent, title = 'Frise' }: { agent?: string; title?: string }) {
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState<Step | null>(null);
   const { data } = useQuery<Step[]>({
-    queryKey: ['stella', 'timeline'],
-    queryFn: () => request.get<Step[]>('/api/stella/constellation/timeline?limit=80'),
+    queryKey: ['stella', 'timeline', agent ?? ''],
+    queryFn: () => request.get<Step[]>(`/api/stella/constellation/timeline?limit=80${agent ? `&agent=${encodeURIComponent(agent)}` : ''}`),
     refetchInterval: 3000,
     retry: false,
   });
   const rewind = useMutation({
-    mutationFn: (step: Step) => request.post('/api/stella/constellation/rewind', { sinceMs: step.at }) as Promise<{ rewound: number; failed?: number }>,
+    mutationFn: (step: Step) => request.post('/api/stella/constellation/rewind', { sinceMs: step.at, agent: agent ?? '' }) as Promise<{ rewound: number; failed?: number }>,
     onSuccess: () => {
       setConfirm(null);
       queryClient.invalidateQueries(['stella', 'timeline']);
@@ -71,7 +71,7 @@ export default function Frise() {
   return (
     <section className="cst-frise" aria-label="Frise des actions">
       <div className="cst-frise-head">
-        <h2>Frise</h2>
+        <h2>{title}</h2>
         <p>Tout ce que vos agents ont fait, du plus récent au plus ancien. Revenez à n’importe quel instant : Stella défait les actions dans l’ordre inverse.</p>
       </div>
       <ol>

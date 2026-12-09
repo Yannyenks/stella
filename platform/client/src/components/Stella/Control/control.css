@@ -728,3 +728,42 @@
 .stc-rules .stc-none {
   color: rgb(var(--text-secondary));
 }
+/* Accès à distance (phase 6) */
+.stc-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgb(var(--surface-secondary));
+}
+.stc-pair ol {
+  margin: 6px 0;
+  padding-left: 18px;
+  font-size: 14px;
+}
+.stc-pair small {
+  color: rgb(var(--text-secondary));
+}
+.stc-qr {
+  width: 180px;
+  flex: none;
+  padding: 8px;
+  border-radius: 12px;
+  background: #fff;
+}
+.stc-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.stc-code {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgb(var(--stc-soft));
+  color: rgb(var(--stc-hi));
+}

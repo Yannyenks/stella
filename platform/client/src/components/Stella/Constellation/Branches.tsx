@@ -46,7 +46,7 @@ const errorText = (error: unknown) =>
   (error as { response?: { data?: { message?: string } } })?.response?.data?.message ?? (error as Error)?.message ?? 'Erreur';
 
 /** Bureaux parallèles : les branches côte à côte, la note du juge et « Garder celle-ci ». */
-export default function Branches({ agents }: { agents: Agent[] }) {
+export default function Branches({ agents, emptyHint }: { agents: Agent[]; emptyHint?: string }) {
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState<{ set: BranchSet; branch: Branch } | null>(null);
   const { data } = useQuery<BranchSet[]>({
@@ -75,7 +75,7 @@ export default function Branches({ agents }: { agents: Agent[] }) {
 
   // Ensembles en cours, et ceux tranchés depuis moins d'une heure (pour voir le résultat).
   const sets = (data ?? []).filter((s) => s.status === 'exploring' || Date.now() - s.created_ms < 3_600_000);
-  if (!sets.length) return null;
+  if (!sets.length) return emptyHint ? <p className="cst-sky-hint">{emptyHint}</p> : null;
 
   const windowOf = (branch: Branch) => agents.find((a) => a.agent.endsWith(`-${branch.id}`) && a.windows.length)?.windows[0]?.window;
   const best = (set: BranchSet) =>
