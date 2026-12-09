@@ -10,7 +10,8 @@ const db = require('~/models');
  *
  * Fichier de définitions : STELLA_SEED_AGENTS (JSON, sans aucun secret). Les agents gardent leurs
  * identifiants d'origine, que la configuration (modelSpecs) référence. Ils appartiennent au premier
- * administrateur et sont visibles par tous les utilisateurs (lecture seule). Tant qu'aucun compte
+ * administrateur et sont utilisables par tous les utilisateurs (lecture seule), y compris s'ils
+ * existaient déjà avant cette version. Tant qu'aucun compte
  * n'existe, la création est retentée chaque minute.
  */
 async function seedStellaAgents() {
@@ -29,7 +30,18 @@ async function seedStellaAgents() {
   const definitions = JSON.parse(fs.readFileSync(file, 'utf8'));
   let created = 0;
   for (const definition of definitions) {
-    if (await db.getAgent({ id: definition.id })) {
+    const existing = await db.getAgent({ id: definition.id });
+    if (existing) {
+      // Agent déjà présent (installation antérieure) : il reste utilisable par tous les comptes,
+      // pas seulement par l'administrateur. L'attribution est idempotente.
+      await grantPermission({
+        principalType: PrincipalType.PUBLIC,
+        principalId: null,
+        resourceType: ResourceType.AGENT,
+        resourceId: existing._id,
+        accessRoleId: AccessRoleIds.AGENT_VIEWER,
+        grantedBy: owner._id,
+      });
       continue;
     }
     const agent = await db.createAgent({ ...definition, author: owner._id });

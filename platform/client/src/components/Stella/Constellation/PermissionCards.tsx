@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { request } from 'librechat-data-provider';
 import './constellation.css';
+import { agentLabel as label } from './types';
 
 type Permission = {
   id: string;
@@ -12,8 +13,6 @@ type Permission = {
   op?: string;
   external: boolean;
 };
-
-const label = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
 /** Cartes d'accord en haut à droite, sur toutes les pages : l'agent attend la réponse. */
 export default function PermissionCards() {

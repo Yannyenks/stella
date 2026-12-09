@@ -78,6 +78,8 @@ if (Test-Port 3080) {
   Write-Host '  Serveur STELLA déjà démarré'
 } else {
   $log = Join-Path $rt 'stella-server.log'
+  # Agents de base (STELLA et ses spécialistes) : créés s'ils manquent, utilisables par tous les comptes.
+  $env:STELLA_SEED_AGENTS = Join-Path $root 'desktop\seed\agents.json'
   Start-Process -FilePath 'cmd.exe' -WorkingDirectory $app -WindowStyle Hidden `
     -ArgumentList '/c', "npm run backend > `"$log`" 2>&1"
   Wait-Port 3080 'Serveur STELLA' 180

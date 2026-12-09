@@ -25,9 +25,9 @@ function publish(type, data) {
   for (const ws of clients) if (ws.readyState === ws.OPEN) ws.send(message);
 }
 
-function issueTicket(userId) {
+function issueTicket(userId, admin = false) {
   const ticket = crypto.randomBytes(24).toString('base64url');
-  tickets.set(ticket, { userId, expires: Date.now() + TICKET_TTL_MS });
+  tickets.set(ticket, { userId, admin: Boolean(admin), expires: Date.now() + TICKET_TTL_MS });
   for (const [key, value] of tickets) if (value.expires < Date.now()) tickets.delete(key);
   return ticket;
 }
@@ -39,14 +39,27 @@ function redeem(ticket) {
   return entry.expires >= Date.now() ? entry : null;
 }
 
-/** Branche le canal sur le serveur HTTP. `getCore` renvoie le client stella-core (ou null). */
-function attachLive(server, getCore) {
+/**
+ * Branche le canal sur le serveur HTTP. `getCore` renvoie le client stella-core (ou null).
+ * `canSee(viewer, event)` et `canWatch(viewer, window)` limitent chacun à ses propres agents.
+ */
+function attachLive(server, getCore, { canSee = () => true, canWatch = async () => true } = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   let unsubscribe = null;
   let retry = null;
 
-  const broadcast = (message) => {
-    for (const ws of clients) if (ws.readyState === ws.OPEN) ws.send(message);
+  const broadcast = (event) => {
+    const message = JSON.stringify(event);
+    for (const ws of clients) {
+      if (ws.readyState !== ws.OPEN) continue;
+      let visible = false;
+      try {
+        visible = canSee(ws.viewer, event);
+      } catch {
+        visible = false;
+      }
+      if (visible) ws.send(message);
+    }
   };
 
   // Un seul abonnement aux événements du core, partagé par tous les tableaux de bord ouverts.
@@ -54,7 +67,7 @@ function attachLive(server, getCore) {
     const core = getCore();
     if (!core || unsubscribe || !clients.size) return;
     core
-      .events((event) => broadcast(JSON.stringify({ type: 'event', kind: event.kind, at: Number(event.atMs), data: safeJson(event.json) })))
+      .events((event) => broadcast({ type: 'event', kind: event.kind, at: Number(event.atMs), data: safeJson(event.json) }))
       .then((stop) => {
         unsubscribe = stop;
       })
@@ -74,10 +87,10 @@ function attachLive(server, getCore) {
       return socket.destroy();
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      ws.userId = entry.userId;
+      ws.viewer = { userId: entry.userId, admin: entry.admin };
       clients.add(ws);
       follow();
-      serve(ws, getCore);
+      serve(ws, getCore, canWatch);
       ws.on('close', () => {
         clients.delete(ws);
         if (!clients.size && unsubscribe) {
@@ -99,7 +112,7 @@ function safeJson(text) {
 }
 
 /** Images des fenêtres suivies par un tableau de bord. */
-function serve(ws, getCore) {
+function serve(ws, getCore, canWatch) {
   const watched = new Map(); // fenêtre → { width, interval, timer, busy }
 
   const stop = (window) => {
@@ -143,8 +156,21 @@ function serve(ws, getCore) {
         return;
       }
       if (watched.size >= MAX_WATCHED) return;
-      watched.set(window, { width, interval: Math.round(1000 / fps), timer: null });
-      tick(window);
+      // Seulement les fenêtres de ses propres agents.
+      watched.set(window, { width, interval: Math.round(1000 / fps), timer: null, pending: true });
+      Promise.resolve(canWatch(ws.viewer, window))
+        .catch(() => false)
+        .then((ok) => {
+          const w = watched.get(window);
+          if (!w) return;
+          if (!ok) {
+            watched.delete(window);
+            ws.send(JSON.stringify({ type: 'frame_error', window, message: 'Fenêtre hors de vos agents.' }));
+            return;
+          }
+          w.pending = false;
+          tick(window);
+        });
     } else if (msg.type === 'unwatch') {
       stop(window);
     }

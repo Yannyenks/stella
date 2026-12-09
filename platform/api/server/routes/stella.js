@@ -138,13 +138,31 @@ router.put('/control/access', (req, res) => {
   res.json(setControlAccess(req.user.id, req.body ?? {}));
 });
 
-/** Voir ou déplacer les fenêtres du PC qui héberge STELLA : réservé à l'administrateur. */
+/**
+ * Droits. Chaque utilisateur pilote SES agents (nommés « stella@<identifiant> ») : il voit leurs
+ * fenêtres, leur frise, leurs demandes d'accord, leurs branches et son propre coffre.
+ * Restent réservés à l'administrateur ce qui engage tout le poste : l'écran complet du PC, le micro
+ * (écoute de l'orbe), l'accès à distance et l'assouplissement des règles. L'administrateur voit
+ * aussi tous les agents, pour superviser le poste.
+ */
+const isAdmin = (req) => req.user?.role === 'ADMIN';
+
 function hostOnly(req, res, next) {
-  if (req.user?.role !== 'ADMIN') {
+  if (!isAdmin(req)) {
     return res.status(403).json({ message: "Réservé à l'administrateur de ce poste." });
   }
   next();
 }
+
+/** Propriétaire d'un agent : « stella@<id> » ou « stella@<id>-b2 » (branche). */
+function ownerOf(agent) {
+  const name = String(agent || '');
+  const at = name.lastIndexOf('@');
+  return at < 0 ? null : name.slice(at + 1).replace(/-b[1-4]$/, '');
+}
+const ownsAgent = (user, agent) => user?.role === 'ADMIN' || (ownerOf(agent) != null && ownerOf(agent) === String(user?.id));
+const ownedAgents = async (req) => (await core.agents()).filter((a) => ownsAgent(req.user, a.agent));
+const ownsWindow = async (req, window) => (await ownedAgents(req)).some((a) => a.windows.some((w) => w.window === window));
 
 router.get('/control/screen', hostOnly, async (req, res) => {
   const width = Math.min(Math.max(Number(req.query.width) || 1280, 320), 1920);
@@ -158,23 +176,25 @@ router.get('/control/screen', hostOnly, async (req, res) => {
 // ── Constellation : mur d'écrans (agents, captures, écrans invisibles, téléportation) ──
 const coreError = (res, error) =>
   res.status(503).json({ message: `Arbitre stella-core indisponible : ${error.message}` });
+const notYours = (res) => res.status(404).json({ message: 'Introuvable parmi vos agents.' });
 
-router.get('/constellation/agents', hostOnly, async (req, res) => {
+router.get('/constellation/agents', async (req, res) => {
   if (!core) return res.json({ available: false, agents: [], screens: [] });
   try {
-    const [agents, screens] = await Promise.all([core.agents(), core.screens()]);
-    res.set('Cache-Control', 'no-store').json({ available: true, agents, screens });
+    const [agents, screens] = await Promise.all([ownedAgents(req), core.screens()]);
+    res.set('Cache-Control', 'no-store').json({ available: true, agents, screens, admin: isAdmin(req) });
   } catch (error) {
     coreError(res, error);
   }
 });
 
-router.get('/constellation/frame/:window', hostOnly, async (req, res) => {
+router.get('/constellation/frame/:window', async (req, res) => {
   if (!core) return res.sendStatus(503);
   const window = Number(req.params.window);
   const width = Math.min(Math.max(Number(req.query.w) || 480, 160), 1920);
   if (!Number.isSafeInteger(window) || window <= 0) return res.status(400).json({ message: 'Fenêtre invalide.' });
   try {
+    if (!(await ownsWindow(req, window))) return notYours(res);
     const frame = await core.capture(window, width);
     res.set('Cache-Control', 'no-store');
     res.set('X-Stella-Screen', frame.screenId || 'real');
@@ -187,12 +207,13 @@ router.get('/constellation/frame/:window', hostOnly, async (req, res) => {
 });
 
 /** Envoie une fenêtre sur un écran invisible (créé au besoin) ou la ramène sur l'écran réel. */
-router.post('/constellation/window/:window', hostOnly, async (req, res) => {
+router.post('/constellation/window/:window', async (req, res) => {
   if (!core) return res.sendStatus(503);
   const window = Number(req.params.window);
   const target = String(req.body?.screen || 'real');
   if (!Number.isSafeInteger(window) || window <= 0) return res.status(400).json({ message: 'Fenêtre invalide.' });
   try {
+    if (!(await ownsWindow(req, window))) return notYours(res);
     let screen = target;
     if (target === 'invisible') {
       const screens = await core.screens();
@@ -220,13 +241,19 @@ const coreCall = (handler) => async (req, res) => {
   }
 };
 
-/** Frise : les dernières actions (sans valeurs saisies trop longues). */
+/** Entrées du journal des agents de l'utilisateur (on lit large, puis on filtre). */
+async function ownJournal(req, { agent = '', limit = 80 } = {}) {
+  if (agent && !ownsAgent(req.user, agent)) return [];
+  const entries = await core.journal({ agent, limit: isAdmin(req) || agent ? limit : Math.min(limit * 5, 1000) });
+  return entries.filter((e) => ownsAgent(req.user, e.action?.agent)).slice(0, limit);
+}
+
+/** Frise : les dernières actions (sans valeurs saisies). */
 router.get(
   '/constellation/timeline',
-  hostOnly,
   coreCall(async (req, res) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || 80, 1), 300);
-    const entries = await core.journal({ agent: String(req.query.agent || ''), limit });
+    const entries = await ownJournal(req, { agent: String(req.query.agent || ''), limit });
     res.set('Cache-Control', 'no-store').json(
       entries.map((e) => ({
         id: e.id,
@@ -246,33 +273,44 @@ router.get(
 
 router.get(
   '/constellation/thumbnail/:id',
-  hostOnly,
   coreCall(async (req, res) => {
-    const jpeg = await core.thumbnail(String(req.params.id));
+    const id = String(req.params.id);
+    if (!isAdmin(req) && !(await ownJournal(req, { limit: 300 })).some((e) => e.id === id)) return notYours(res);
+    const jpeg = await core.thumbnail(id);
     if (!jpeg?.length) return res.sendStatus(404);
     res.set('Cache-Control', 'private, max-age=3600').type('image/jpeg').send(Buffer.from(jpeg));
   }),
 );
 
-/** « Revenir à cet instant » : défait, dans l'ordre inverse, tout ce qui a suivi. */
+/** « Revenir à cet instant » : défait, dans l'ordre inverse, ce qui a suivi (vos agents seulement). */
 router.post(
   '/constellation/rewind',
-  hostOnly,
   coreCall(async (req, res) => {
     const sinceMs = Number(req.body?.sinceMs);
+    const agent = String(req.body?.agent || '');
     if (!Number.isSafeInteger(sinceMs) || sinceMs <= 0) return res.status(400).json({ message: 'Instant invalide.' });
-    const reply = await core.rewind({ agent: String(req.body?.agent || ''), sinceMs });
-    res.json(reply);
+    if (agent && !ownsAgent(req.user, agent)) return notYours(res);
+    if (agent || isAdmin(req)) return res.json(await core.rewind({ agent, sinceMs }));
+    // Sans agent précisé : chacun des agents de l'utilisateur ayant agi depuis cet instant.
+    const agents = [...new Set((await ownJournal(req, { limit: 300 })).filter((e) => e.at_ms >= sinceMs).map((e) => e.action.agent))];
+    const total = { rewound: 0, irreversibleIds: [], failures: [] };
+    for (const name of agents) {
+      const r = await core.rewind({ agent: name, sinceMs });
+      total.rewound += r.rewound || 0;
+      total.irreversibleIds.push(...(r.irreversibleIds || []));
+      total.failures.push(...(r.failures || []));
+    }
+    res.json(total);
   }),
 );
 
+const ownPermissions = async (req) => (await core.permissions()).filter((p) => ownsAgent(req.user, p.agent));
+
 router.get(
   '/constellation/permissions',
-  hostOnly,
   coreCall(async (req, res) => {
-    const list = await core.permissions();
     res.set('Cache-Control', 'no-store').json(
-      list.map((p) => ({
+      (await ownPermissions(req)).map((p) => ({
         id: p.id,
         agent: p.agent,
         createdMs: p.created_ms,
@@ -288,16 +326,17 @@ router.get(
 
 router.post(
   '/constellation/permissions/:id',
-  hostOnly,
   coreCall(async (req, res) => {
-    const reply = await core.answer(String(req.params.id), req.body?.approve === true);
+    const id = String(req.params.id);
+    // On ne répond qu'aux demandes de ses propres agents.
+    if (!(await ownPermissions(req)).some((p) => p.id === id)) return notYours(res);
+    const reply = await core.answer(id, req.body?.approve === true);
     res.json({ decision: reply.decision, status: reply.status, reason: reply.reason });
   }),
 );
 
 router.get(
   '/constellation/policies',
-  hostOnly,
   coreCall(async (req, res) => {
     const reply = await core.listPolicies();
     res.set('Cache-Control', 'no-store').json((reply.policyJson || []).map((p) => JSON.parse(p)));
@@ -306,13 +345,16 @@ router.get(
 
 const SCOPES = new Set(['folder', 'app', 'site', 'operation']);
 const LEVELS = new Set(['allow', 'ask', 'deny']);
+/** Tout le monde peut rendre le poste plus prudent ; seul l'administrateur peut l'assouplir. */
 router.post(
   '/constellation/policies',
-  hostOnly,
   coreCall(async (req, res) => {
     const { kind, value, level } = req.body ?? {};
     if (!SCOPES.has(kind) || !LEVELS.has(level) || typeof value !== 'string' || !value.trim() || value.length > 300) {
       return res.status(400).json({ message: 'Règle invalide.' });
+    }
+    if (level === 'allow' && !isAdmin(req)) {
+      return res.status(403).json({ message: "Autoriser sans demander est réservé à l'administrateur de ce poste." });
     }
     const id = `${kind}-${value}`.toLowerCase().replace(/[^a-z0-9.-]+/g, '-').slice(0, 80);
     const reply = await core.setPolicy({ id, scope: { kind, value: value.trim() }, level });
@@ -330,11 +372,12 @@ router.delete(
 );
 
 /** Bureaux parallèles : branches, notes du juge, effets simulés ; « Garder celle-ci » et « Abandonner ». */
+const ownSet = async (req, id) => (await core.branchSets()).find((s) => s.id === id && ownsAgent(req.user, s.agent));
+
 router.get(
   '/constellation/branches',
-  hostOnly,
   coreCall(async (req, res) => {
-    const sets = await core.branchSets();
+    const sets = (await core.branchSets()).filter((s) => ownsAgent(req.user, s.agent));
     res.set('Cache-Control', 'no-store').json(
       sets.slice(0, 12).map((s) => ({
         ...s,
@@ -349,10 +392,10 @@ router.get(
 
 router.post(
   '/constellation/branches/:set/merge',
-  hostOnly,
   coreCall(async (req, res) => {
     const branch = String(req.body?.branch || '');
     if (!/^b[1-4]$/.test(branch)) return res.status(400).json({ message: 'Branche invalide.' });
+    if (!(await ownSet(req, String(req.params.set)))) return notYours(res);
     const merged = await core.mergeBranch(String(req.params.set), branch);
     res.json({ status: merged.set.status, permissions: merged.permissions.length });
   }),
@@ -360,39 +403,43 @@ router.post(
 
 router.post(
   '/constellation/branches/:set/discard',
-  hostOnly,
   coreCall(async (req, res) => {
+    if (!(await ownSet(req, String(req.params.set)))) return notYours(res);
     const set = await core.discardBranches(String(req.params.set));
     res.json({ status: set.status });
   }),
 );
 
-/** Coffre : la valeur d'un secret entre une fois (enregistrement) et ne ressort jamais. */
+/**
+ * Coffre : chaque utilisateur a le sien (entrées préfixées par son identifiant). La valeur d'un
+ * secret entre une fois (enregistrement) et ne ressort jamais.
+ */
+const vaultPrefix = (req) => `${req.user.id}.`;
+const ownVault = (req, names) => names.filter((n) => n.startsWith(vaultPrefix(req))).map((n) => n.slice(vaultPrefix(req).length));
+
 router.get(
   '/constellation/vault',
-  hostOnly,
-  coreCall(async (req, res) => res.set('Cache-Control', 'no-store').json(await core.vaultList())),
+  coreCall(async (req, res) => res.set('Cache-Control', 'no-store').json(ownVault(req, await core.vaultList()))),
 );
 
 router.post(
   '/constellation/vault',
-  hostOnly,
   coreCall(async (req, res) => {
     const { name, secret } = req.body ?? {};
-    if (typeof name !== 'string' || typeof secret !== 'string' || !secret || secret.length > 4096) {
+    if (typeof name !== 'string' || !name.trim() || typeof secret !== 'string' || !secret || secret.length > 4096) {
       return res.status(400).json({ message: 'Entrée invalide.' });
     }
-    res.json(await core.vaultPut(name.trim(), secret));
+    res.json(ownVault(req, await core.vaultPut(`${vaultPrefix(req)}${name.trim()}`, secret)));
   }),
 );
 
 router.delete(
   '/constellation/vault/:name',
-  hostOnly,
-  coreCall(async (req, res) => res.json(await core.vaultDelete(String(req.params.name)))),
+  coreCall(async (req, res) => res.json(ownVault(req, await core.vaultDelete(`${vaultPrefix(req)}${String(req.params.name)}`)))),
 );
 
 // Orbe vocal : « stop » (arrêt d'urgence), « autoriser » / « refuser » (carte d'accord unique).
+// Le micro est celui du PC : seul l'administrateur l'active ; tout le monde voit son état.
 const voice = createVoiceControl({
   getCore: () => core,
   onStop: () => takeoverAllActive(),
@@ -401,8 +448,8 @@ const voice = createVoiceControl({
 if (process.env.NODE_ENV !== 'test') voice.restore();
 process.once('exit', () => voice.shutdown());
 
-router.get('/constellation/voice', hostOnly, (req, res) => res.set('Cache-Control', 'no-store').json(voice.state()));
-router.post('/constellation/voice', hostOnly, (req, res) => res.json(voice.setListening(req.body?.listen === true)));
+router.get('/constellation/voice', (req, res) => res.set('Cache-Control', 'no-store').json({ ...voice.state(), canToggle: isAdmin(req) }));
+router.post('/constellation/voice', hostOnly, (req, res) => res.json({ ...voice.setListening(req.body?.listen === true), canToggle: true }));
 
 // Accès à distance chiffré (mTLS) : désactivé par défaut, appareils appairés un par un et révocables.
 const remote = createRemote();
@@ -432,10 +479,19 @@ router.delete('/remote/devices/:id', hostOnly, (req, res) => {
 });
 
 /** Ticket d'ouverture du canal en direct (WebSocket) : usage unique, 30 secondes. */
-router.post('/constellation/ticket', hostOnly, (req, res) => {
-  res.set('Cache-Control', 'no-store').json({ ticket: issueTicket(String(req.user.id)), path: '/api/stella/live' });
+router.post('/constellation/ticket', (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ticket: issueTicket(String(req.user.id), isAdmin(req)), path: '/api/stella/live' });
 });
 
 module.exports = router;
-/** Appelé au démarrage du serveur HTTP : canal en direct du tableau de bord. */
-module.exports.attachLive = (server) => attachLive(server, () => core);
+/** Appelé au démarrage du serveur HTTP : canal en direct du tableau de bord, filtré par utilisateur. */
+module.exports.attachLive = (server) =>
+  attachLive(server, () => core, {
+    // Événements : ceux de ses agents ; les événements du poste (arrêt d'urgence, règles) pour tous.
+    canSee: (viewer, event) => {
+      const agent = event.data?.agent;
+      return agent == null || ownsAgent({ id: viewer.userId, role: viewer.admin ? 'ADMIN' : 'USER' }, agent);
+    },
+    canWatch: async (viewer, window) =>
+      (await core.agents()).some((a) => ownsAgent({ id: viewer.userId, role: viewer.admin ? 'ADMIN' : 'USER' }, a.agent) && a.windows.some((w) => w.window === window)),
+  });

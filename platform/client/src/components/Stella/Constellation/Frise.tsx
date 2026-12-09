@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { request } from 'librechat-data-provider';
+import { agentLabel as label } from './types';
 
 export type Step = {
   id: string;
@@ -23,7 +24,6 @@ const STATUS: Record<string, string> = {
   planned: 'Prévu',
 };
 const time = (ms: number) => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const label = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
 /** Miniature chargée à la demande, avec l'authentification de la session (jamais d'URL directe). */
 export function Thumb({ id }: { id: string }) {

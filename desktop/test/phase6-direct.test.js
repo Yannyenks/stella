@@ -111,3 +111,41 @@ test('images d’une fenêtre : seulement quand elles changent, arrêt sur « un
   assert.equal(frames.length, count, 'plus rien après « unwatch »');
   ws.close();
 });
+
+test('chacun ne voit que ses agents : événements et images filtrés par utilisateur', async () => {
+  const core2 = fakeCore();
+  const server2 = http.createServer();
+  const owner = (agent) => String(agent || '').split('@')[1];
+  attachLive(server2, () => core2, {
+    canSee: (viewer, event) => event.data?.agent == null || viewer.admin || owner(event.data.agent) === viewer.userId,
+    canWatch: async (viewer, window) => viewer.admin || (viewer.userId === 'alice' && window === 1111),
+  });
+  await new Promise((r) => server2.listen(0, '127.0.0.1', r));
+  const base = `ws://127.0.0.1:${server2.address().port}/api/stella/live`;
+  const connect = (ticket) =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${base}?ticket=${ticket}`);
+      ws.once('open', () => resolve(ws));
+      ws.once('error', reject);
+    });
+  const alice = await connect(issueTicket('alice'));
+  const bob = await connect(issueTicket('bob'));
+  const bobMessages = [];
+  bob.on('message', (d, isBinary) => bobMessages.push(isBinary ? 'image' : JSON.parse(d.toString())));
+  await new Promise((r) => setTimeout(r, 50));
+
+  const aliceGot = next(alice, (m) => m.type === 'event' && m.kind === 'action');
+  core2.emit('action', { agent: 'stella@alice', intent: 'Tâche privée d’Alice' });
+  core2.emit('emergency_stop', { source: 'keyboard' });
+  assert.equal((await aliceGot).data.intent, 'Tâche privée d’Alice');
+
+  bob.send(JSON.stringify({ type: 'watch', window: 1111, width: 480, fps: 20 }));
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!bobMessages.some((m) => m.kind === 'action'), 'Bob ne voit pas les actions d’Alice');
+  assert.ok(bobMessages.some((m) => m.kind === 'emergency_stop'), 'les événements du poste restent visibles');
+  assert.ok(!bobMessages.includes('image'), 'Bob ne reçoit aucune image de la fenêtre d’Alice');
+  assert.ok(bobMessages.some((m) => m.type === 'frame_error'));
+  alice.close();
+  bob.close();
+  server2.close();
+});

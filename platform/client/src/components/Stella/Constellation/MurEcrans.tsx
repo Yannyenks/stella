@@ -152,7 +152,7 @@ export default function Dashboard() {
         </nav>
       </header>
 
-      {isError && <div className="cst-note">Le tableau de bord est réservé à l’administrateur de ce poste.</div>}
+      {isError && <div className="cst-note">Le tableau de bord est momentanément indisponible. Réessayez dans un instant.</div>}
       {data && !data.available && <div className="cst-note">L’arbitre stella-core n’est pas lancé : ouvrez l’application de bureau STELLA.</div>}
 
       <AnimatePresence mode="wait" initial={false}>

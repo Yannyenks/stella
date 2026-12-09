@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { request } from 'librechat-data-provider';
 import { useLiveEvents } from './live';
 
-type VoiceState = { available: boolean; listening: boolean; wanted: boolean; installing?: boolean; error?: string | null };
+type VoiceState = { available: boolean; listening: boolean; wanted: boolean; installing?: boolean; error?: string | null; canToggle?: boolean };
 
 const HEARD: Record<string, string> = { stop: 'Arrêt demandé', autoriser: 'Autorisé', refuser: 'Refusé' };
 
@@ -69,6 +69,8 @@ export default function Orbe() {
       ? 'Installation de l’écoute (première fois)…'
       : data.error
         ? data.error
+        : !data.canToggle && !listening
+          ? 'Le micro du PC s’active depuis le compte administrateur'
         : speaking
           ? 'Stella parle'
           : listening
@@ -83,7 +85,7 @@ export default function Orbe() {
         type="button"
         className={`cst-orb is-${state}${flash ? ' is-flash' : ''}`}
         aria-pressed={listening}
-        disabled={!data.available || data.installing || toggle.isLoading}
+        disabled={!data.available || !data.canToggle || data.installing || toggle.isLoading}
         onClick={() => toggle.mutate(!data.wanted)}
         aria-label={listening ? 'Couper l’écoute du micro' : 'Activer l’écoute du micro (mots « stop », « autoriser », « refuser »)'}
       >

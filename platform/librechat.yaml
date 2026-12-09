@@ -93,6 +93,8 @@ mcpServers:
     args: ['C:/Users/Lenovo 24/Documents/Stella/stella-core/clients/mcp/server.mjs']
     env:
       STELLA_AGENT_NAME: 'stella'
+      # Une connexion par utilisateur : chacun pilote et voit ses propres agents.
+      STELLA_OWNER: '{{LIBRECHAT_USER_ID}}'
     timeout: 120000
     # Démarrage à froid (disque lent, tous les outils lancés ensemble) : délai d'initialisation large.
     initTimeout: 90000

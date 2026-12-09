@@ -18,7 +18,12 @@ import { compare, judgeLocal } from './judge.mjs';
 const require = createRequire(import.meta.url);
 const { createCoreClient } = require('../node/core-client.js');
 const core = createCoreClient({ address: process.env.STELLA_CORE_ADDRESS || undefined, timeoutMs: 20000 });
-const AGENT = process.env.STELLA_AGENT_NAME || 'stella';
+// Chaque utilisateur de STELLA a sa connexion à ce serveur : ses agents portent son identifiant
+// (« stella@<id> »), ce qui lui réserve leurs fenêtres, leur frise, leurs accords et son coffre.
+const OWNER = /^[A-Za-z0-9_-]{6,64}$/.test(process.env.STELLA_OWNER || '') ? process.env.STELLA_OWNER : '';
+const AGENT = `${process.env.STELLA_AGENT_NAME || 'stella'}${OWNER ? `@${OWNER}` : ''}`;
+/** Entrées du coffre de cet utilisateur (préfixées par son identifiant). */
+const VAULT_PREFIX = OWNER ? `${OWNER}.` : '';
 
 const server = new McpServer(
   { name: 'stella-constellation', version: '0.1.0' },
@@ -221,7 +226,8 @@ server.registerTool(
   },
   async () => {
     try {
-      return text({ entrees: await core.vaultList() });
+      const names = (await core.vaultList()).filter((n) => n.startsWith(VAULT_PREFIX)).map((n) => n.slice(VAULT_PREFIX.length));
+      return text({ entrees: names });
     } catch (e) {
       return unavailable(e);
     }
@@ -248,7 +254,7 @@ server.registerTool(
   async (input) => {
     try {
       const target = { app: input.application, window: input.fenetre, role: input.role, name: input.nom, path: input.classeur };
-      const args = { secret: input.entree };
+      const args = { secret: `${VAULT_PREFIX}${input.entree}` };
       if (input.port_navigateur) args.cdp_port = String(input.port_navigateur);
       const reply = await core.submit({
         agent: AGENT,

@@ -15,7 +15,14 @@ export const STATUS: Record<string, string> = {
   rewound: 'Défait',
 };
 
-export const agentLabel = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+/** Nom affiché : sans l'identifiant de l'utilisateur (« stella@<id>-b2 » → « Stella · branche 2 »). */
+export const agentLabel = (name: string) => {
+  const plain = name.replace(/@[A-Za-z0-9_-]+?(?=-b[1-4]$|$)/, '');
+  const branch = plain.match(/^(.*)-b([1-4])$/);
+  const base = branch ? branch[1] : plain;
+  const title = base.charAt(0).toUpperCase() + base.slice(1);
+  return branch ? `${title} · branche ${branch[2]}` : title;
+};
 
 /** Couleur stable d'un agent : sa place dans la liste triée par nom. */
 export function agentColor(name: string, agents: Agent[]) {

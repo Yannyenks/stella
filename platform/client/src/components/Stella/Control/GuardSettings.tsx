@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { request } from 'librechat-data-provider';
+import { request, SystemRoles } from 'librechat-data-provider';
+import { useAuthContext } from '~/hooks';
 
 type Scope = 'folder' | 'app' | 'site' | 'operation';
 type Level = 'allow' | 'ask' | 'deny';
@@ -21,6 +22,9 @@ const errorText = (error: unknown) =>
 /** Règles durables de l'arbitre et coffre des identifiants (réservés à l'administrateur du poste). */
 export default function GuardSettings() {
   const queryClient = useQueryClient();
+  // Rendre le poste plus prudent : tout le monde. L'assouplir (autoriser, supprimer) : l'administrateur.
+  const { user } = useAuthContext();
+  const admin = user?.role === SystemRoles.ADMIN;
   const policies = useQuery<Policy[]>({
     queryKey: ['stella', 'policies'],
     queryFn: () => request.get<Policy[]>('/api/stella/constellation/policies'),
@@ -77,7 +81,10 @@ export default function GuardSettings() {
     <section className="stc-wrap stc-low">
       <div className="stc-box">
         <h2>Règles</h2>
-        <p>Vos règles s’appliquent à tous les agents, même après redémarrage. « Toujours refuser » l’emporte sur tout, même sur un accord.</p>
+        <p>
+          Les règles s’appliquent à tous les agents de ce poste, même après redémarrage. « Toujours refuser » l’emporte sur tout, même sur un accord.
+          {!admin && ' Vous pouvez ajouter des règles de prudence ; les assouplir revient à l’administrateur.'}
+        </p>
         <form className="stc-form" onSubmit={submitPolicy}>
           <select value={kind} onChange={(e) => setKind(e.target.value as Scope)} aria-label="Portée de la règle">
             {Object.entries(SCOPES).map(([k, s]) => (
@@ -88,7 +95,9 @@ export default function GuardSettings() {
           </select>
           <input value={value} onChange={(e) => setValue(e.target.value)} placeholder={SCOPES[kind].example} aria-label="Valeur" maxLength={300} />
           <select value={level} onChange={(e) => setLevel(e.target.value as Level)} aria-label="Niveau">
-            {Object.entries(LEVELS).map(([k, l]) => (
+            {Object.entries(LEVELS)
+              .filter(([k]) => admin || k !== 'allow')
+              .map(([k, l]) => (
               <option key={k} value={k}>
                 {l}
               </option>
@@ -108,9 +117,11 @@ export default function GuardSettings() {
                   {p.scope.value}
                 </span>
                 <em className={`is-${p.level}`}>{LEVELS[p.level]}</em>
-                <button type="button" onClick={() => removePolicy.mutate(p.id)} aria-label={`Supprimer la règle ${p.scope.value}`}>
-                  Supprimer
-                </button>
+                {admin && (
+                  <button type="button" onClick={() => removePolicy.mutate(p.id)} aria-label={`Supprimer la règle ${p.scope.value}`}>
+                    Supprimer
+                  </button>
+                )}
               </li>
             ))
           ) : (
@@ -122,7 +133,7 @@ export default function GuardSettings() {
       <div className="stc-box">
         <h2>Coffre</h2>
         <p>
-          Les identifiants que vous confiez à Stella sont gardés par Windows. Les agents ne voient que leur nom : Stella les saisit pour eux, après votre accord, sans
+          Votre coffre personnel : les identifiants que vous confiez à Stella sont gardés par Windows, et aucun autre utilisateur ne les voit. Les agents ne voient que leur nom : Stella les saisit pour eux, après votre accord, sans
           jamais les afficher.
         </p>
         <form className="stc-form" onSubmit={submitSecret} autoComplete="off">
