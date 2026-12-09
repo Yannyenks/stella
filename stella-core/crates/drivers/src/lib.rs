@@ -185,11 +185,11 @@ pub trait CaptureDriver: Send + Sync {
 
 /// Instantanés copie-sur-écriture de l'espace de travail d'une tâche (bureaux parallèles).
 pub trait SnapshotDriver: Send + Sync {
-    /// Clone le dossier et renvoie le chemin du clone.
-    fn snapshot(&self, folder: &str) -> DriverResult<String>;
-    /// Remplace atomiquement `folder` par `clone`.
-    fn promote(&self, clone: &str, folder: &str) -> DriverResult<()>;
-    fn discard(&self, clone: &str) -> DriverResult<()>;
+    /// Clone un fichier en copie-sur-écriture (blocs ReFS, clonefile APFS, reflink Btrfs).
+    /// `Ok(false)` : le volume ne le permet pas, l'appelant copie le fichier.
+    fn clone_file(&self, src: &std::path::Path, dst: &std::path::Path) -> DriverResult<bool>;
+    /// Octets libres sur le volume qui contient `path` (`None` : inconnu).
+    fn free_space(&self, path: &std::path::Path) -> Option<u64>;
 }
 
 /// Ce que la plateforme observe de l'humain (entrées réelles, hors injections).

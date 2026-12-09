@@ -175,6 +175,18 @@ function createCoreClient({ address = DEFAULT_ADDRESS, tcp, timeoutMs = 5000 } =
     vaultList: () => call('Guard', 'VaultList', 'Empty', 'VaultNames').then((r) => r.names || []),
     vaultPut: (name, secret) => call('Guard', 'VaultPut', 'VaultEntry', 'VaultNames', { name, secret }).then((r) => r.names || []),
     vaultDelete: (name) => call('Guard', 'VaultDelete', 'VaultEntry', 'VaultNames', { name }).then((r) => r.names || []),
+    /** Bureaux parallèles : une copie du dossier par consigne (2 à 4). */
+    forkBranches: ({ folder, instructions, criteria = '', agent = 'stella' }) =>
+      call('Branches', 'Fork', 'ForkRequest', 'BranchSetReply', { folder, instructions, criteria, agent }).then((r) => JSON.parse(r.setJson)),
+    branchSets: () => call('Branches', 'List', 'Empty', 'BranchSets').then((r) => JSON.parse(r.setsJson || '[]')),
+    finishBranch: (set, branch, summary, failed = false) =>
+      call('Branches', 'Finish', 'BranchReport', 'BranchSetReply', { set, branch, summary, failed }).then((r) => JSON.parse(r.setJson)),
+    scoreBranch: (set, branch, score, note = '', judge = 'stella') =>
+      call('Branches', 'Score', 'BranchScore', 'BranchSetReply', { set, branch, score, note, judge }).then((r) => JSON.parse(r.setJson)),
+    /** Fusion de la branche gagnante ; `permissions` : effets simulés à valider pour de vrai. */
+    mergeBranch: (set, branch) =>
+      call('Branches', 'Merge', 'BranchRef', 'BranchSetReply', { set, branch }).then((r) => ({ set: JSON.parse(r.setJson), permissions: r.permissionIds || [] })),
+    discardBranches: (set) => call('Branches', 'Discard', 'BranchRef', 'BranchSetReply', { set }).then((r) => JSON.parse(r.setJson)),
     close: () => session?.close(),
   };
 }

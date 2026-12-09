@@ -152,15 +152,11 @@ impl CaptureDriver for FakeDrivers {
 }
 
 impl SnapshotDriver for FakeDrivers {
-    fn snapshot(&self, folder: &str) -> DriverResult<String> {
-        Ok(format!("{folder}.branche"))
+    fn clone_file(&self, _src: &std::path::Path, _dst: &std::path::Path) -> DriverResult<bool> {
+        Ok(false)
     }
 
-    fn promote(&self, _clone: &str, _folder: &str) -> DriverResult<()> {
-        Ok(())
-    }
-
-    fn discard(&self, _clone: &str) -> DriverResult<()> {
-        Ok(())
+    fn free_space(&self, _path: &std::path::Path) -> Option<u64> {
+        None
     }
 }

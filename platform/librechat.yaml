@@ -159,6 +159,13 @@ endpoints:
         - 'mcp:constellation:bureau_terminer'
         - 'mcp:constellation:coffre_lister'
         - 'mcp:constellation:coffre_saisir'
+        # Bureaux parallèles : copies du dossier, l'original reste intact ; seule la fusion demande l'accord.
+        - 'mcp:constellation:branches_creer'
+        - 'mcp:constellation:branche_terminer'
+        - 'mcp:constellation:branches_evaluer'
+        - 'mcp:constellation:branches_noter'
+        - 'mcp:constellation:branches_liste'
+        - 'mcp:constellation:branches_abandonner'
         # Navigateur web (Edge piloté).
         - 'mcp:navigateur:*'
         # Bureau : observer seulement (captures, lecture de l'écran, attente).
@@ -173,6 +180,7 @@ endpoints:
       ask:
         - 'mcp:constellation:bureau_agir_valide'
         - 'mcp:constellation:regle_ajouter'
+        - 'mcp:constellation:branches_fusionner'
         - 'mcp:terminal:*'
         - 'mcp:bureau:Click'
         - 'mcp:bureau:Type'

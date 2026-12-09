@@ -58,7 +58,7 @@ if (Test-Path '\\.\pipe\stella-core') {
 } elseif (Test-Path $coreExe) {
   $coreData = Join-Path $rt 'core'
   New-Item -ItemType Directory -Force -Path $coreData | Out-Null
-  Start-Process -FilePath $coreExe -WindowStyle Hidden -ArgumentList @('--data', "`"$coreData`"") `
+  Start-Process -FilePath $coreExe -WindowStyle Hidden -ArgumentList @('--data', "`"$coreData`"", '--branches', "`"$(Join-Path $PSScriptRoot 'workspace\.stella-branches')`"") `
     -RedirectStandardOutput (Join-Path $rt 'stella-core.log') -RedirectStandardError (Join-Path $rt 'stella-core-erreurs.log')
   Write-Host '  Arbitre stella-core prêt' -ForegroundColor Green
 }

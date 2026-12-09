@@ -270,6 +270,52 @@ service Guard {
   rpc VaultDelete(VaultEntry) returns (VaultNames);
 }
 
+// ── Bureaux parallèles (phase 5) ──
+message ForkRequest {
+  string folder = 1;
+  repeated string instructions = 2;  // une consigne par branche (2 à 4)
+  string criteria = 3;               // critères du juge
+  string agent = 4;
+}
+
+message BranchSetReply {
+  string set_json = 1;
+  repeated string permission_ids = 2; // après fusion : effets simulés à valider
+}
+
+message BranchRef {
+  string set = 1;
+  string branch = 2;
+}
+
+message BranchReport {
+  string set = 1;
+  string branch = 2;
+  string summary = 3;
+  bool failed = 4;
+}
+
+message BranchScore {
+  string set = 1;
+  string branch = 2;
+  float score = 3;                   // 0 à 10
+  string note = 4;
+  string judge = 5;
+}
+
+message BranchSets {
+  string sets_json = 1;
+}
+
+service Branches {
+  rpc Fork(ForkRequest) returns (BranchSetReply);
+  rpc List(Empty) returns (BranchSets);
+  rpc Finish(BranchReport) returns (BranchSetReply);
+  rpc Score(BranchScore) returns (BranchSetReply);
+  rpc Merge(BranchRef) returns (BranchSetReply);
+  rpc Discard(BranchRef) returns (BranchSetReply);
+}
+
 // ── Santé ────────────────────────────────────────────────────────────────
 message HealthReply {
   string status = 1;

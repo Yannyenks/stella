@@ -7,6 +7,7 @@ import {
   resetControlState,
   applyControlCommand,
   guardControlledTool,
+  setProtectedFolders,
 } from './control';
 
 const call = (serverName: string, toolArguments: Record<string, unknown> = {}, userId = 'u1') =>
@@ -76,5 +77,24 @@ describe('mode contrôle machine', () => {
     expect(findSecretPath({ path: 'D:/Docs/mots de passe.xlsx' })).toBe('D:/Docs/mots de passe.xlsx');
     expect(findSecretPath({ path: 'C:/Docs/rapport.docx' })).toBeUndefined();
     expect(findSecretPath({ text: 'Changez votre password demain' })).toBeUndefined();
+  });
+});
+
+describe('bureaux parallèles', () => {
+  afterEach(() => setProtectedFolders(undefined));
+
+  const write = (path: string) =>
+    guardControlledTool({ userId: 'u1', serverName: 'fichiers', toolName: 'write_file', toolArguments: { path, content: 'x' } }, async () => 'ok');
+
+  it("garde l'original intact pendant l'exploration, laisse écrire dans les branches", async () => {
+    setProtectedFolders(() => [String.raw`C:\Users\A\STELLA\Projet`]);
+    await expect(write('C:/Users/A/STELLA/Projet/rapport.txt')).rejects.toBeInstanceOf(ControlRefusal);
+    if (process.platform === 'win32') {
+      await expect(write(String.raw`c:\users\a\stella\projet`)).rejects.toBeInstanceOf(ControlRefusal);
+    }
+    await expect(write(String.raw`C:\Users\A\STELLA\.stella-branches\br-1\b1\Projet\rapport.txt`)).resolves.toBe('ok');
+    await expect(write(String.raw`C:\Users\A\STELLA\Projet2\rapport.txt`)).resolves.toBe('ok');
+    setProtectedFolders(() => []);
+    await expect(write('C:/Users/A/STELLA/Projet/rapport.txt')).resolves.toBe('ok');
   });
 });

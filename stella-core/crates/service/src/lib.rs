@@ -7,6 +7,8 @@
 
 pub mod transport;
 
+mod branching;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,6 +33,7 @@ use pb::desktop_server::{Desktop as DesktopApi, DesktopServer};
 use pb::display_server::{Display as DisplayApi, DisplayServer};
 use pb::mind_server::{Mind as MindApi, MindServer};
 use pb::guard_server::{Guard as GuardApi, GuardServer};
+use pb::branches_server::{Branches as BranchesApi, BranchesServer};
 use pb::health_server::{Health as HealthApi, HealthServer};
 use pb::journal_server::{Journal as JournalApi, JournalServer};
 
@@ -52,6 +55,9 @@ pub struct Core {
     /// Sauvegardes des fichiers avant modification (chiffrées) : dossier et clé AES-256.
     snapshots: std::path::PathBuf,
     snapshot_key: [u8; 32],
+    /// Bureaux parallèles : ensembles de branches et dossier où elles vivent.
+    branch_sets: Mutex<stella_branches::Sets>,
+    branches_dir: std::path::PathBuf,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -83,6 +89,12 @@ impl Core {
 
     /// Core avec un dossier de sauvegardes de fichiers et sa clé de chiffrement.
     pub fn with_storage(journal: Journal, drivers: Drivers, snapshots: std::path::PathBuf, snapshot_key: [u8; 32]) -> Arc<Self> {
+        let branches = snapshots.with_file_name("branches");
+        Self::with_dirs(journal, drivers, snapshots, snapshot_key, branches)
+    }
+
+    /// Core avec, en plus, le dossier des bureaux parallèles (accessible aux outils de fichiers des agents).
+    pub fn with_dirs(journal: Journal, drivers: Drivers, snapshots: std::path::PathBuf, snapshot_key: [u8; 32], branches_dir: std::path::PathBuf) -> Arc<Self> {
         let (events, _) = broadcast::channel(512);
         // Règles de l'utilisateur conservées entre deux démarrages.
         let mut arbiter = Arbiter::default();
@@ -90,7 +102,7 @@ impl Core {
             Ok(policies) => policies.into_iter().for_each(|p| arbiter.upsert_policy(p)),
             Err(e) => warn!(error = %e, "règles illisibles"),
         }
-        Arc::new(Self {
+        let core = Arc::new(Self {
             arbiter: Mutex::new(arbiter),
             journal: Mutex::new(journal),
             drivers,
@@ -102,9 +114,13 @@ impl Core {
             agents: Mutex::new(Default::default()),
             scheduler: Mutex::new(stella_scheduler::Scheduler::for_this_machine()),
             perceived: Mutex::new(Default::default()),
+            branches_dir,
             snapshots,
             snapshot_key,
-        })
+            branch_sets: Mutex::new(Default::default()),
+        });
+        core.load_branch_sets();
+        core
     }
 
     fn emit(&self, kind: &str, json: String) {
@@ -152,6 +168,10 @@ impl Core {
 
     /// Décide, journalise puis exécute une action.
     pub fn submit(&self, mut action: Action) -> Result<pb::SubmitReply, Status> {
+        // Bureaux parallèles : confinement à la copie, effets externes simulés.
+        if let Some(reply) = self.branch_gate(&action)? {
+            return Ok(reply);
+        }
         if action.op == "fill_secret" {
             // Le journal et l'agent ne connaissent que le NOM de l'entrée, jamais sa valeur.
             action.args.remove("value");
@@ -306,6 +326,7 @@ impl Core {
             inverse: Some(stella_types::InverseOp { op: "restore_file".into(), target, args }),
             external_effect: false,
             approval_id: None,
+            branch: None,
         };
         let decision = Decision::Allow { method: InjectionMethod::Semantic };
         let mut journal = lock(&self.journal)?;
@@ -483,6 +504,8 @@ impl JournalApi for Service {
             for step in steps {
                 let result = if step.inverse.op == "restore_file" {
                     core.restore_file(&step.inverse).map(|_| stella_drivers::Outcome { observed: None, point: None }).map_err(stella_drivers::DriverError::System)
+                } else if step.inverse.op.starts_with("branch_") {
+                    core.revert_branch_op(&step.inverse).map(|_| stella_drivers::Outcome { observed: None, point: None }).map_err(stella_drivers::DriverError::System)
                 } else {
                     core.drivers.input.revert(&step.inverse)
                 };
@@ -784,6 +807,51 @@ impl GuardApi for Service {
     }
 }
 
+fn set_reply(set: stella_branches::BranchSet, permission_ids: Vec<String>) -> Result<Response<pb::BranchSetReply>, Status> {
+    Ok(Response::new(pb::BranchSetReply { set_json: serde_json::to_string(&set).map_err(|e| Status::internal(e.to_string()))?, permission_ids }))
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, Status> + Send + 'static) -> Result<T, Status> {
+    tokio::task::spawn_blocking(f).await.map_err(|_| Status::internal("opération interrompue"))?
+}
+
+#[tonic::async_trait]
+impl BranchesApi for Service {
+    async fn fork(&self, request: Request<pb::ForkRequest>) -> Result<Response<pb::BranchSetReply>, Status> {
+        let req = request.into_inner();
+        let core = self.0.clone();
+        let set = blocking(move || core.fork(&req.folder, req.instructions, &req.criteria, if req.agent.is_empty() { "stella" } else { &req.agent })).await?;
+        set_reply(set, vec![])
+    }
+
+    async fn list(&self, _: Request<pb::Empty>) -> Result<Response<pb::BranchSets>, Status> {
+        Ok(Response::new(pb::BranchSets { sets_json: self.0.branch_sets_json()? }))
+    }
+
+    async fn finish(&self, request: Request<pb::BranchReport>) -> Result<Response<pb::BranchSetReply>, Status> {
+        let req = request.into_inner();
+        set_reply(self.0.finish_branch(&req.set, &req.branch, &req.summary, req.failed)?, vec![])
+    }
+
+    async fn score(&self, request: Request<pb::BranchScore>) -> Result<Response<pb::BranchSetReply>, Status> {
+        let req = request.into_inner();
+        set_reply(self.0.score_branch(&req.set, &req.branch, req.score, &req.note, &req.judge)?, vec![])
+    }
+
+    async fn merge(&self, request: Request<pb::BranchRef>) -> Result<Response<pb::BranchSetReply>, Status> {
+        let req = request.into_inner();
+        let core = self.0.clone();
+        let (set, permissions) = blocking(move || core.merge_branch(&req.set, &req.branch)).await?;
+        set_reply(set, permissions)
+    }
+
+    async fn discard(&self, request: Request<pb::BranchRef>) -> Result<Response<pb::BranchSetReply>, Status> {
+        let req = request.into_inner();
+        let core = self.0.clone();
+        set_reply(blocking(move || core.discard_branches(&req.set)).await?, vec![])
+    }
+}
+
 #[tonic::async_trait]
 impl HealthApi for Service {
     async fn check(&self, _: Request<pb::Empty>) -> Result<Response<pb::HealthReply>, Status> {
@@ -806,5 +874,6 @@ pub fn router(core: Arc<Core>) -> tonic::transport::server::Router {
         .add_service(DisplayServer::new(Service(core.clone())))
         .add_service(MindServer::new(Service(core.clone())))
         .add_service(GuardServer::new(Service(core.clone())))
+        .add_service(BranchesServer::new(Service(core.clone())))
         .add_service(HealthServer::new(Service(core)))
 }

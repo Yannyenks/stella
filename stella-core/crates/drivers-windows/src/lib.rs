@@ -24,6 +24,8 @@ pub mod perception;
 #[cfg(windows)]
 pub mod secure;
 #[cfg(windows)]
+pub mod snapshot;
+#[cfg(windows)]
 pub mod uia;
 #[cfg(windows)]
 mod util;
@@ -37,15 +39,14 @@ pub use human::HumanMonitor;
 pub fn windows_drivers(on_emergency: std::sync::Arc<dyn Fn(&'static str) + Send + Sync>) -> std::io::Result<stella_drivers::Drivers> {
     let monitor = HumanMonitor::start(on_emergency)?;
     let input = input::WindowsInput::new(monitor.clone());
-    let fake = stella_drivers::fake::FakeDrivers::default();
     Ok(stella_drivers::Drivers {
         input: Box::new(input),
         accessibility: Box::new(uia::WindowsAccessibility::default()),
         // Écrans invisibles logiciels et capture par fenêtre (phase 2, étape A).
         display: Box::new(display::SoftwareDisplays::default()),
         capture: Box::new(capture::WindowsCapture::default()),
-        // Instantanés : phase 5.
-        snapshot: Box::new(fake),
+        // Branches : clonage par blocs ReFS, sinon copie (phase 5).
+        snapshot: Box::new(snapshot::WindowsSnapshot),
         human: Some(Box::new(monitor)),
         vault: Some(Box::new(secure::WindowsVault)),
     })

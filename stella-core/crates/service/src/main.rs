@@ -1,7 +1,7 @@
 //! stella-core : service natif de Stella Constellation.
 //!
 //! Usage :
-//!   stella-core [--data DOSSIER] [--pipe \\.\pipe\stella-core | --socket CHEMIN | --tcp 127.0.0.1:PORT]
+//!   stella-core [--data DOSSIER] [--branches DOSSIER] [--pipe \\.\pipe\stella-core | --socket CHEMIN | --tcp 127.0.0.1:PORT]
 //!
 //! Journaux structurés (JSON) sur la sortie standard. Arrêt propre sur Ctrl+C.
 
@@ -25,6 +25,8 @@ struct Args {
     listen: Listen,
     /// Pilotes factices (tests) au lieu des pilotes du système.
     fake: bool,
+    /// Dossier des bureaux parallèles (par défaut : dans le dossier de données).
+    branches: Option<PathBuf>,
 }
 
 fn default_data_dir() -> PathBuf {
@@ -43,6 +45,7 @@ fn parse_args() -> Result<Args, String> {
     #[cfg(not(windows))]
     let mut listen = Listen::Socket(default_data_dir().join("stella-core.sock"));
     let mut fake = false;
+    let mut branches = None;
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("valeur manquante après {arg}"));
@@ -58,6 +61,7 @@ fn parse_args() -> Result<Args, String> {
                 listen = Listen::Tcp(addr);
             }
             "--fake-drivers" => fake = true,
+            "--branches" => branches = Some(PathBuf::from(value()?)),
             "--version" => {
                 println!("stella-core {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
@@ -65,7 +69,7 @@ fn parse_args() -> Result<Args, String> {
             other => return Err(format!("option inconnue : {other}")),
         }
     }
-    Ok(Args { data, listen, fake })
+    Ok(Args { data, listen, fake, branches })
 }
 
 #[cfg(windows)]
@@ -137,7 +141,8 @@ async fn run() -> Result<(), String> {
     // Les crochets d'entrée déclenchent l'arrêt d'urgence : ils ont besoin du Core, créé après eux.
     let core_slot: Arc<OnceLock<Arc<stella_core::Core>>> = Arc::new(OnceLock::new());
     let drivers = if args.fake { FakeDrivers::default().into_drivers() } else { platform_drivers(core_slot.clone())? };
-    let core = stella_core::Core::with_storage(journal, drivers, args.data.join("sauvegardes"), key);
+    let branches = args.branches.clone().unwrap_or_else(|| args.data.join("branches"));
+    let core = stella_core::Core::with_dirs(journal, drivers, args.data.join("sauvegardes"), key, branches);
     let _ = core_slot.set(core.clone());
     let router = stella_core::router(core);
     info!(version = env!("CARGO_PKG_VERSION"), data = %args.data.display(), "stella-core démarre");

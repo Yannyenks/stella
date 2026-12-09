@@ -86,6 +86,9 @@ pub struct Action {
     /// Identifiant d'une autorisation déjà donnée par l'utilisateur pour cette action.
     #[serde(default)]
     pub approval_id: Option<String>,
+    /// Branche de bureau parallèle (« ensemble/b2 ») : ses effets externes sont simulés.
+    #[serde(default)]
+    pub branch: Option<String>,
 }
 
 impl Action {
@@ -148,6 +151,8 @@ pub enum ActionStatus {
     Failed,
     Refused,
     Rewound,
+    /// Effet externe dans une branche : noté, jamais exécuté avant la fusion et votre accord.
+    Simulated,
 }
 
 impl ActionStatus {
@@ -158,6 +163,7 @@ impl ActionStatus {
             ActionStatus::Failed => "failed",
             ActionStatus::Refused => "refused",
             ActionStatus::Rewound => "rewound",
+            ActionStatus::Simulated => "simulated",
         }
     }
 
@@ -168,6 +174,7 @@ impl ActionStatus {
             "failed" => ActionStatus::Failed,
             "refused" => ActionStatus::Refused,
             "rewound" => ActionStatus::Rewound,
+            "simulated" => ActionStatus::Simulated,
             _ => return None,
         })
     }

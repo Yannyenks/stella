@@ -64,6 +64,11 @@ CREATE TABLE IF NOT EXISTS ui_memory (
   updated_ms INTEGER NOT NULL,
   PRIMARY KEY (app, intent_key)
 );
+CREATE TABLE IF NOT EXISTS branch_sets (
+  id TEXT PRIMARY KEY,
+  set_json TEXT NOT NULL,
+  updated_ms INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS policies (
   id TEXT PRIMARY KEY,
   policy_json TEXT NOT NULL,
@@ -359,6 +364,28 @@ impl Journal {
         Ok(out)
     }
 
+    // ── Bureaux parallèles (phase 5) : consignes et effets simulés, chiffrés ──
+
+    pub fn save_branch_set(&mut self, id: &str, set_json: &str) -> Result<()> {
+        let sealed = self.seal(set_json)?;
+        self.db.execute(
+            "INSERT INTO branch_sets (id, set_json, updated_ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT (id) DO UPDATE SET set_json = excluded.set_json, updated_ms = excluded.updated_ms",
+            params![id, sealed, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_branch_sets(&self) -> Result<Vec<String>> {
+        let mut stmt = self.db.prepare("SELECT set_json FROM branch_sets ORDER BY updated_ms")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(self.unseal(&row?)?);
+        }
+        Ok(out)
+    }
+
     // ── Demandes d'accord ──
 
     pub fn open_permission(&mut self, action_id: &str, action: &Action, reason: &str) -> Result<String> {
@@ -460,6 +487,7 @@ mod tests {
             inverse: Some(InverseOp { op: "set_value".into(), target: Target::default(), args: [("value".to_string(), format!("avant {n}"))].into() }),
             external_effect: false,
             approval_id: None,
+            branch: None,
         }
     }
 

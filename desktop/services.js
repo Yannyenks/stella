@@ -62,6 +62,8 @@ function layout({ packaged, resourcesPath, userData, devRoot }) {
         binary: process.env.STELLA_CORE_BIN || path.join('C:', 'stella-build', 'target', 'release', exe('stella-core')),
         clientDir: path.join(devRoot, 'stella-core', 'clients', 'node'),
         dataDir: path.join(rt, 'core'),
+        // Bureaux parallèles : dans l'espace de travail, là où les outils de fichiers des agents ont accès.
+        extraArgs: ['--branches', path.join(devRoot, 'workspace', '.stella-branches')],
       },
     };
   }
@@ -81,6 +83,7 @@ function layout({ packaged, resourcesPath, userData, devRoot }) {
       binary: path.join(res, 'stella-core', exe('stella-core')),
       clientDir: path.join(res, 'stella-core', 'clients', 'node'),
       dataDir: path.join(data, 'core'),
+      extraArgs: ['--branches', path.join(os.homedir(), 'Documents', 'STELLA', '.stella-branches')],
     },
   };
 }

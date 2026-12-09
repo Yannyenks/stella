@@ -315,6 +315,28 @@ export function setFileSnapshotter(snapshotter: FileSnapshotter | undefined): vo
   fileSnapshotter = snapshotter;
 }
 
+/** Dossiers en cours d'exploration en bureaux parallèles : l'original reste intact jusqu'à la fusion. */
+let protectedFolders: (() => string[]) | undefined;
+
+export function setProtectedFolders(provider: (() => string[]) | undefined): void {
+  protectedFolders = provider;
+}
+
+const normalizePath = (p: string) => {
+  const n = p.trim().replace(/\//g, '\\').replace(/\\+$/, '');
+  return process.platform === 'win32' ? n.toLowerCase() : n;
+};
+
+/** Dossier protégé visé par l'écriture, s'il y en a un. */
+export function findProtectedPath(paths: string[]): string | undefined {
+  const folders = (protectedFolders?.() ?? []).map(normalizePath).filter(Boolean);
+  if (!folders.length) return undefined;
+  return paths.find((p) => {
+    const n = normalizePath(p);
+    return folders.some((f) => n === f || n.startsWith(`${f}\\`));
+  });
+}
+
 function writtenPaths(args: Record<string, unknown> | undefined): string[] {
   const out: string[] = [];
   for (const key of ['path', 'file_path', 'source', 'destination']) {
@@ -390,6 +412,15 @@ export async function guardControlledTool<T>(
     refuse(
       `Accès refusé : « ${secret} » contient des secrets (mots de passe, clés, .env). Stella n'y touche jamais ; seul l'utilisateur peut les confier lui-même.`,
     );
+  }
+
+  if (FILE_WRITES.has(toolName.toLowerCase())) {
+    const locked = findProtectedPath(writtenPaths(toolArguments));
+    if (locked) {
+      refuse(
+        `« ${locked} » est en cours d'exploration en bureaux parallèles : l'original reste intact jusqu'à la fusion. Travaillez dans le dossier de votre branche.`,
+      );
+    }
   }
 
   const pausedSince = Date.now();

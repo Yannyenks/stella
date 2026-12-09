@@ -1171,6 +1171,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stella-branches"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "stella-drivers",
+ "stella-types",
+ "thiserror",
+]
+
+[[package]]
 name = "stella-core"
 version = "0.1.0"
 dependencies = [
@@ -1181,6 +1191,7 @@ dependencies = [
  "rand",
  "serde_json",
  "stella-arbiter",
+ "stella-branches",
  "stella-drivers",
  "stella-drivers-windows",
  "stella-journal",

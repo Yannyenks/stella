@@ -10,6 +10,7 @@ const {
   takeoverAllActive,
   applyControlCommand,
   setFileSnapshotter,
+  setProtectedFolders,
 } = require('@librechat/api');
 const { requireJwtAuth } = require('~/server/middleware');
 
@@ -49,6 +50,19 @@ followCore();
 // Fichiers modifiés par les agents : sauvegarde chiffrée dans stella-core avant écriture.
 if (core && process.env.NODE_ENV !== 'test') {
   setFileSnapshotter((file, agent, intent) => core.snapshotFile(file, { agent, intent }));
+
+  // Bureaux parallèles : tant qu'un dossier est en exploration, son original n'est pas modifiable.
+  let exploring = [];
+  const refreshExploring = () =>
+    core
+      .branchSets()
+      .then((sets) => {
+        exploring = sets.filter((s) => s.status === 'exploring').map((s) => s.folder);
+      })
+      .catch(() => undefined);
+  refreshExploring();
+  setInterval(refreshExploring, 3000).unref();
+  setProtectedFolders(() => exploring);
 }
 
 /** Répercute une commande du Mode contrôle sur stella-core (sans bloquer la réponse). */
@@ -309,6 +323,44 @@ router.delete(
   coreCall(async (req, res) => {
     const reply = await core.removePolicy(String(req.params.id));
     res.json((reply.policyJson || []).map((p) => JSON.parse(p)));
+  }),
+);
+
+/** Bureaux parallèles : branches, notes du juge, effets simulés ; « Garder celle-ci » et « Abandonner ». */
+router.get(
+  '/constellation/branches',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const sets = await core.branchSets();
+    res.set('Cache-Control', 'no-store').json(
+      sets.slice(0, 12).map((s) => ({
+        ...s,
+        branches: s.branches.map((b) => ({
+          ...b,
+          simulated: b.simulated.map((a) => ({ intent: a.intent, app: a.target?.app, op: a.op })),
+        })),
+      })),
+    );
+  }),
+);
+
+router.post(
+  '/constellation/branches/:set/merge',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const branch = String(req.body?.branch || '');
+    if (!/^b[1-4]$/.test(branch)) return res.status(400).json({ message: 'Branche invalide.' });
+    const merged = await core.mergeBranch(String(req.params.set), branch);
+    res.json({ status: merged.set.status, permissions: merged.permissions.length });
+  }),
+);
+
+router.post(
+  '/constellation/branches/:set/discard',
+  hostOnly,
+  coreCall(async (req, res) => {
+    const set = await core.discardBranches(String(req.params.set));
+    res.json({ status: set.status });
   }),
 );
 

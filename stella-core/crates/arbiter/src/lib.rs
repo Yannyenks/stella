@@ -225,6 +225,7 @@ mod tests {
             inverse: Some(InverseOp { op: "noop".into(), target: Target::default(), args: Default::default() }),
             external_effect: false,
             approval_id: None,
+            branch: None,
         }
     }
 

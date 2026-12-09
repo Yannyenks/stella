@@ -1,0 +1,12 @@
+[package]
+name = "stella-branches"
+description = "Bureaux parallèles : bifurcation, exploration, évaluation, fusion des branches d'un espace de travail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+stella-types.workspace = true
+stella-drivers.workspace = true
+serde.workspace = true
+thiserror.workspace = true

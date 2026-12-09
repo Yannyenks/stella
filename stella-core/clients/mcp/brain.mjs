@@ -42,7 +42,7 @@ function score(description, el) {
   return Math.max(0, Math.min(1, s));
 }
 
-async function askLocal(prompt, maxTokens = 16) {
+export async function askLocal(prompt, maxTokens = 16) {
   const res = await fetch(`${OLLAMA}/api/generate`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
