@@ -200,6 +200,8 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
       env.STELLA_KEYWORD_VENV = path.join(L.userData, 'ecoute');
       env.STELLA_VOICE_PYTHON = path.join(L.userData, 'ecoute', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
       env.STELLA_UV = path.join(L.root, 'runtime', 'uv', process.platform === 'win32' ? 'uv.exe' : 'uv');
+      // Livrables des missions orchestrées : dans l'espace de travail de l'utilisateur.
+      env.STELLA_MISSIONS_DIR = path.join(os.homedir(), 'Documents', 'STELLA', 'missions');
       // Node.js et uv livrés avec STELLA : utilisés par les outils (serveurs MCP).
       const extra = [path.dirname(L.bin.node), path.join(L.root, 'runtime', 'uv')];
       const key = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') || 'PATH';

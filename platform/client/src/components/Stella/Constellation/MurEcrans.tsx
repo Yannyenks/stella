@@ -6,6 +6,7 @@ import OpenSidebar from '~/components/Chat/Menus/OpenSidebar';
 import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
 import { useDocumentTitle } from '~/hooks';
 import Branches from './Branches';
+import Missions from './Missions';
 import Focus from './Focus';
 import Mur from './Mur';
 import Orbe from './Orbe';
@@ -21,9 +22,10 @@ import './dashboard.css';
 // La scène 3D (Three.js) n'est chargée que pour la vue Constellation.
 const Ciel = lazy(() => import('./Ciel'));
 
-type View = 'ciel' | 'mur' | 'focus' | 'branches';
+type View = 'ciel' | 'missions' | 'mur' | 'focus' | 'branches';
 const VIEWS: Array<{ id: View; label: string }> = [
   { id: 'ciel', label: 'Constellation' },
+  { id: 'missions', label: 'Missions' },
   { id: 'mur', label: 'Mur d’écrans' },
   { id: 'focus', label: 'Focus' },
   { id: 'branches', label: 'Branches' },
@@ -183,6 +185,7 @@ export default function Dashboard() {
                 ))}
               </ul>
             ))}
+          {view === 'missions' && <Missions />}
           {view === 'mur' && <Mur agents={agents} onFocus={pick} move={moveWindow} />}
           {view === 'focus' && <Focus agents={agents} agent={focused} onPick={setFocused} move={moveWindow} />}
           {view === 'branches' && (

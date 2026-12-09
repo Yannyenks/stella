@@ -535,6 +535,127 @@ router.delete('/remote/devices/:id', hostOnly, (req, res) => {
   res.json(remote.status());
 });
 
+// ── Missions orchestrées : plan structuré, validation globale, centaines d'agents en parallèle ──
+const { createMissionService, DEFAULT_MAX_AGENTS } = require('~/server/services/missions');
+const missions = createMissionService({ publish });
+if (process.env.NODE_ENV !== 'test') missions.start();
+process.once('exit', () => missions.orchestrator.halt());
+
+/** La mission de l'utilisateur (ou n'importe laquelle pour l'administrateur), sinon 404. */
+async function ownMission(req, res) {
+  const mission = await missions.store.getMission(String(req.params.id));
+  if (!mission || (!isAdmin(req) && mission.owner !== String(req.user.id))) {
+    res.status(404).json({ message: 'Mission introuvable.' });
+    return null;
+  }
+  return mission;
+}
+
+const missionCall = (handler) => async (req, res) => {
+  try {
+    await handler(req, res);
+  } catch (error) {
+    logger.warn(`[missions] ${error.message}`);
+    res.status(error.retryable === false ? 400 : 500).json({ message: error.message });
+  }
+};
+
+router.get(
+  '/missions',
+  missionCall(async (req, res) => {
+    const list = await missions.store.listMissions(isAdmin(req) ? null : String(req.user.id));
+    res.set('Cache-Control', 'no-store').json({
+      missions: list,
+      orchestrator: { running: missions.orchestrator.running, limit: missions.orchestrator.limit, maxAgents: DEFAULT_MAX_AGENTS },
+    });
+  }),
+);
+
+/** Planifier : Claude Opus 5.5 propose un plan structuré ; rien ne s'exécute avant votre validation. */
+router.post(
+  '/missions',
+  missionCall(async (req, res) => {
+    const { objective, criteria, budgetEur, maxAgents } = req.body ?? {};
+    if (typeof objective !== 'string' || objective.trim().length < 5 || objective.length > 4000) {
+      return res.status(400).json({ message: 'Décrivez l’objectif de la mission (5 à 4 000 caractères).' });
+    }
+    const mission = await missions.plan({
+      owner: String(req.user.id),
+      objective: objective.trim(),
+      criteria: Array.isArray(criteria) ? criteria.map(String).filter(Boolean).slice(0, 20) : [],
+      budgetEur: Math.min(Math.max(Number(budgetEur) || 5, 0.1), 10000),
+      maxAgents: Math.min(Math.max(Number(maxAgents) || DEFAULT_MAX_AGENTS, 1), 5000),
+    });
+    res.status(201).json(mission);
+  }),
+);
+
+router.get(
+  '/missions/:id',
+  missionCall(async (req, res) => {
+    const mission = await ownMission(req, res);
+    if (!mission) return;
+    const status = req.query.status ? String(req.query.status) : undefined;
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+    const [steps, events] = await Promise.all([
+      missions.store.listSteps(mission.id, { status, offset, limit: 200 }),
+      missions.store.events(mission.id, 40),
+    ]);
+    res.set('Cache-Control', 'no-store').json({ mission, steps: steps.map(({ result, ...s }) => ({ ...s, hasResult: Boolean(result) })), events });
+  }),
+);
+
+router.get(
+  '/missions/:id/steps/:stepId',
+  missionCall(async (req, res) => {
+    const mission = await ownMission(req, res);
+    if (!mission) return;
+    const step = (await missions.store.listSteps(mission.id, { limit: 5000 })).find((s) => s.id === String(req.params.stepId));
+    if (!step) return res.status(404).json({ message: 'Étape introuvable.' });
+    res.set('Cache-Control', 'no-store').json(step);
+  }),
+);
+
+/** Validation globale de la mission : une fois, avec son périmètre, son budget et son nombre d'agents. */
+router.post(
+  '/missions/:id/approve',
+  missionCall(async (req, res) => {
+    const mission = await ownMission(req, res);
+    if (!mission) return;
+    if (mission.status !== 'planifiee') return res.status(409).json({ message: 'Cette mission est déjà validée ou terminée.' });
+    const { scope, budgetEur, maxAgents } = req.body ?? {};
+    res.json(
+      await missions.approve(mission.id, req.user, {
+        scope: scope && typeof scope === 'object' ? scope : {},
+        budgetEur: Number(budgetEur),
+        maxAgents: Number.parseInt(maxAgents, 10),
+      }),
+    );
+  }),
+);
+
+const MISSION_COMMANDS = {
+  pause: { from: ['en_cours'], to: 'en_pause', detail: 'Mise en pause' },
+  resume: { from: ['en_pause', 'bloquee'], to: 'en_cours', detail: 'Reprise' },
+  cancel: { from: ['planifiee', 'en_cours', 'en_pause', 'bloquee'], to: 'annulee', detail: 'Annulée' },
+};
+router.post(
+  '/missions/:id/:command',
+  missionCall(async (req, res) => {
+    const command = Object.hasOwn(MISSION_COMMANDS, req.params.command) ? MISSION_COMMANDS[req.params.command] : null;
+    if (!command) return res.status(404).json({ message: 'Commande inconnue.' });
+    const mission = await ownMission(req, res);
+    if (!mission) return;
+    if (!command.from.includes(mission.status)) return res.status(409).json({ message: `Impossible depuis l’état « ${mission.status} ».` });
+    // Reprise après le budget : le commanditaire peut l'augmenter en même temps.
+    const budgetEur = Number(req.body?.budgetEur);
+    if (req.params.command === 'resume' && Number.isFinite(budgetEur) && budgetEur > mission.budgetEur) {
+      await missions.store.setMission(mission.id, { budgetEur });
+    }
+    res.json(await missions.setStatus(mission.id, command.to, command.detail));
+  }),
+);
+
 /** Ticket d'ouverture du canal en direct (WebSocket) : usage unique, 30 secondes. */
 router.post('/constellation/ticket', (req, res) => {
   res.set('Cache-Control', 'no-store').json({ ticket: issueTicket(String(req.user.id), isAdmin(req)), path: '/api/stella/live' });
