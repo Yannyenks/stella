@@ -13,6 +13,9 @@ function createOverlay(getClient) {
   let unsubscribe = null;
   let retry = null;
   let closed = false;
+  /** Dernier état d'arrêt affiché (null : inconnu, à renvoyer aux couches). */
+  let shownStop = null;
+  let syncTimer = null;
 
   function openFor(display) {
     const { x, y, width, height } = display.bounds;
@@ -43,6 +46,34 @@ function createOverlay(getClient) {
     for (const { win } of windows.values()) if (!win.isDestroyed()) win.destroy();
     windows.clear();
     for (const display of screen.getAllDisplays()) openFor(display);
+    shownStop = null; // nouvelles couches : l'état leur sera renvoyé
+  }
+
+  function sendStop(stopped) {
+    if (shownStop === stopped) return;
+    shownStop = stopped;
+    for (const { win } of windows.values()) {
+      if (!win.isDestroyed()) win.webContents.send('stella-overlay', { kind: stopped ? 'emergency_stop' : 'resume' });
+    }
+  }
+
+  /**
+   * Le bandeau suit l'état RÉEL de l'arbitre, relu toutes les 3 secondes : un arbitre redémarré
+   * (sans arrêt) ou un événement « reprise » manqué ne laissent jamais le bandeau affiché à tort.
+   */
+  async function syncState() {
+    clearTimeout(syncTimer);
+    if (closed) return;
+    const client = getClient();
+    if (client) {
+      try {
+        sendStop(Boolean((await client.getState()).emergencyStop));
+      } catch {
+        // arbitre momentanément injoignable : on garde l'affichage actuel
+      }
+    }
+    syncTimer = setTimeout(syncState, 3000);
+    syncTimer.unref?.();
   }
 
   /** Les coordonnées de stella-core sont en pixels physiques : conversion en pixels de la couche. */
@@ -53,6 +84,7 @@ function createOverlay(getClient) {
     } catch {
       return;
     }
+    if (payload.kind === 'emergency_stop' || payload.kind === 'resume') return sendStop(payload.kind === 'emergency_stop');
     if (payload.x != null && payload.y != null) {
       const dip = process.platform === 'win32' ? screen.screenToDipPoint({ x: payload.x, y: payload.y }) : { x: payload.x, y: payload.y };
       const display = screen.getDisplayNearestPoint(dip);
@@ -75,6 +107,7 @@ function createOverlay(getClient) {
     }
     try {
       unsubscribe = await client.events(dispatch);
+      syncState();
     } catch {
       retry = setTimeout(subscribe, 2000);
     }
@@ -85,6 +118,7 @@ function createOverlay(getClient) {
   screen.on('display-removed', layout);
   screen.on('display-metrics-changed', layout);
   subscribe();
+  syncState();
 
   return {
     /** À rappeler après un redémarrage de stella-core. */
@@ -94,11 +128,13 @@ function createOverlay(getClient) {
       } catch {
         /* flux déjà fermé */
       }
+      shownStop = null;
       subscribe();
     },
     close() {
       closed = true;
       clearTimeout(retry);
+      clearTimeout(syncTimer);
       try {
         unsubscribe?.();
       } catch {

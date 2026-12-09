@@ -73,6 +73,8 @@ if (!app.requestSingleInstanceLock()) {
       Menu.buildFromTemplate([
         { label: 'Ouvrir STELLA', click: showMain },
         { label: 'Mode contrôle', click: () => (showMain(), win.loadURL(`${URL}/controle`)) },
+        // Lever l'arrêt d'urgence (Ctrl+Alt+Échap, souris secouée, « stop ») : les agents reprennent.
+        { label: 'Reprendre les agents (lever l’arrêt d’urgence)', click: () => services.core()?.client?.resume().catch(() => undefined) },
         { type: 'separator' },
         { label: 'Lancer au démarrage de l’ordinateur', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }) },
         { label: 'Ouvrir le dossier des journaux', click: () => shell.openPath(services.layout.logs) },
