@@ -1,7 +1,7 @@
 // Application de bureau STELLA : démarre les services, affiche STELLA dans sa propre fenêtre,
 // reste disponible près de l'horloge, et arrête tout proprement en quittant.
 const path = require('path');
-const { app, BrowserWindow, Menu, Tray, nativeImage, shell, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, shell, dialog, ipcMain, session } = require('electron');
 const { createServices } = require('./services');
 const { createOverlay } = require('./overlay');
 
@@ -88,6 +88,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showMain);
 
   app.whenReady().then(async () => {
+    // Interface toujours à jour : l'ancienne version gardée hors ligne par le navigateur intégré
+    // (cache du service worker) ne doit jamais s'afficher après une mise à jour de STELLA.
+    await session.defaultSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] }).catch(() => undefined);
     Menu.setApplicationMenu(null);
     splash = new BrowserWindow({
       width: 460,
