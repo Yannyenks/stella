@@ -64,12 +64,20 @@ message ControlState {
   bool emergency_stop = 1;
   int64 changed_at_ms = 2;
   double latency_ms = 3;    // durée de l'arrêt (coupure des pilotes comprise)
+  bool direct = 4;          // mode direct : Stella pilote le vrai curseur et le clavier
+  int64 direct_until_ms = 5;
+}
+
+message DirectRequest {
+  bool enabled = 1;
+  uint32 minutes = 2;       // durée accordée (30 par défaut, 120 au plus)
 }
 
 service Control {
   rpc EmergencyStop(StopRequest) returns (ControlState);
   rpc Resume(Empty) returns (ControlState);
   rpc GetState(Empty) returns (ControlState);
+  rpc SetDirect(DirectRequest) returns (ControlState);
 }
 
 // ── Journal ──────────────────────────────────────────────────────────────

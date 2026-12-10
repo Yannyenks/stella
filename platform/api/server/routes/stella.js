@@ -185,6 +185,32 @@ const ownedAgents = async (req) => (await core.agents()).filter((a) => ownsAgent
 const ownsWindow = async (req, window) => (await ownedAgents(req)).some((a) => a.windows.some((w) => w.window === window));
 
 /**
+ * Mode direct : l'administrateur du poste donne la main à Stella, qui pilote le vrai curseur et le
+ * clavier sur l'écran, à vitesse machine. Le moindre geste de l'utilisateur la lui reprend ; aussi
+ * accessible par Ctrl+Alt+D, capté par stella-core.
+ */
+router.get('/control/direct', async (req, res) => {
+  if (!core) return res.json({ available: false, direct: false });
+  try {
+    const state = await core.getState();
+    res.set('Cache-Control', 'no-store').json({ available: true, direct: Boolean(state.direct), until: Number(state.directUntilMs) || null, canToggle: isAdmin(req) });
+  } catch (error) {
+    coreError(res, error);
+  }
+});
+
+router.post('/control/direct', hostOnly, async (req, res) => {
+  if (!core) return res.status(503).json({ message: 'Arbitre stella-core indisponible.' });
+  try {
+    const minutes = Math.min(Math.max(Number(req.body?.minutes) || 30, 1), 120);
+    const state = await core.setDirect(req.body?.enabled === true, minutes);
+    res.json({ available: true, direct: Boolean(state.direct), until: Number(state.directUntilMs) || null, canToggle: true });
+  } catch (error) {
+    coreError(res, error);
+  }
+});
+
+/**
  * Vue en direct du Mode contrôle : la fenêtre sur laquelle votre agent travaille (la plus récente),
  * même sur un écran invisible. Jamais l'écran entier quand il ne montrerait que STELLA elle-même
  * (effet miroir) : sans fenêtre d'agent, l'interface affiche l'activité.

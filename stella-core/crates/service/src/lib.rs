@@ -21,7 +21,7 @@ use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 pub mod pb {
     tonic::include_proto!("stella.core.v1");
@@ -58,6 +58,8 @@ pub struct Core {
     /// Bureaux parallèles : ensembles de branches et dossier où elles vivent.
     branch_sets: Mutex<stella_branches::Sets>,
     branches_dir: std::path::PathBuf,
+    /// Vignettes de la frise : capturées par un fil dédié, jamais sur le chemin de l'action.
+    thumbnails: std::sync::mpsc::SyncSender<(String, u64)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -78,6 +80,7 @@ fn method_name(m: InjectionMethod) -> &'static str {
         InjectionMethod::Semantic => "semantic",
         InjectionMethod::Targeted => "targeted",
         InjectionMethod::FocusLease => "focus_lease",
+        InjectionMethod::Direct => "direct",
     }
 }
 
@@ -102,6 +105,7 @@ impl Core {
             Ok(policies) => policies.into_iter().for_each(|p| arbiter.upsert_policy(p)),
             Err(e) => warn!(error = %e, "règles illisibles"),
         }
+        let (thumbnails, thumb_rx) = std::sync::mpsc::sync_channel::<(String, u64)>(64);
         let core = Arc::new(Self {
             arbiter: Mutex::new(arbiter),
             journal: Mutex::new(journal),
@@ -118,7 +122,21 @@ impl Core {
             snapshots,
             snapshot_key,
             branch_sets: Mutex::new(Default::default()),
+            thumbnails,
         });
+        // Le fil ne garde qu'une référence faible : il s'arrête avec le service.
+        let weak = Arc::downgrade(&core);
+        let spawned = std::thread::Builder::new().name("stella-vignettes".into()).spawn(move || {
+            while let Ok((action_id, window)) = thumb_rx.recv() {
+                match weak.upgrade() {
+                    Some(core) => core.thumbnail_now(&action_id, window),
+                    None => break,
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            warn!(error = %e, "fil des vignettes indisponible : frise sans images");
+        }
         core.load_branch_sets();
         core
     }
@@ -135,12 +153,42 @@ impl Core {
         self.emit("hotkey", serde_json::json!({ "key": key }).to_string());
     }
 
+    /// Mode direct : accordé par l'utilisateur (bouton, Ctrl+Alt+D), pour `minutes`, ou retiré.
+    pub fn set_direct(&self, enabled: bool, minutes: u32) -> pb::ControlState {
+        let duration = enabled.then(|| Duration::from_secs(60 * u64::from(minutes.clamp(1, 120))));
+        if let Ok(mut arbiter) = self.arbiter.lock() {
+            arbiter.set_direct(duration, Instant::now());
+        }
+        info!(enabled, minutes, "mode direct");
+        let state = self.state();
+        self.emit("direct_mode", serde_json::json!({ "active": state.direct, "until_ms": state.direct_until_ms }).to_string());
+        state
+    }
+
+    /// Ctrl+Alt+D : bascule du mode direct (30 minutes).
+    pub fn toggle_direct(&self) {
+        let active = self.state().direct;
+        self.set_direct(!active, 30);
+    }
+
+    fn direct_fields(&self) -> (bool, i64) {
+        let Ok(mut arbiter) = self.arbiter.lock() else { return (false, 0) };
+        let now = Instant::now();
+        if !arbiter.direct_active(now) {
+            return (false, 0);
+        }
+        let left = arbiter.direct_until().map(|u| u.saturating_duration_since(now).as_millis() as i64).unwrap_or(0);
+        (true, now_ms() + left)
+    }
+
     pub fn emergency_stop(&self, source: &str) -> pb::ControlState {
         let started = Instant::now();
         self.halted.store(true, Ordering::SeqCst);
         self.drivers.input.halt();
         if let Ok(mut arbiter) = self.arbiter.lock() {
             arbiter.set_emergency_stop(true);
+            // L'arrêt d'urgence retire aussi le mode direct.
+            arbiter.set_direct(None, Instant::now());
         }
         let latency = started.elapsed().as_secs_f64() * 1000.0;
         let at = now_ms();
@@ -149,7 +197,7 @@ impl Core {
         }
         warn!(source, latency_ms = latency, "arrêt d'urgence");
         self.emit("emergency_stop", serde_json::json!({ "source": source, "latency_ms": latency }).to_string());
-        pb::ControlState { emergency_stop: true, changed_at_ms: at, latency_ms: latency }
+        pb::ControlState { emergency_stop: true, changed_at_ms: at, latency_ms: latency, ..Default::default() }
     }
 
     pub fn resume(&self) -> pb::ControlState {
@@ -164,12 +212,14 @@ impl Core {
         }
         info!("reprise des agents");
         self.emit("resume", "{}".into());
-        pb::ControlState { emergency_stop: false, changed_at_ms: at, latency_ms: 0.0 }
+        let (direct, direct_until_ms) = self.direct_fields();
+        pb::ControlState { emergency_stop: false, changed_at_ms: at, latency_ms: 0.0, direct, direct_until_ms }
     }
 
     pub fn state(&self) -> pb::ControlState {
         let (at, latency) = self.changed_at_ms.lock().map(|c| *c).unwrap_or((0, 0.0));
-        pb::ControlState { emergency_stop: self.halted.load(Ordering::SeqCst), changed_at_ms: at, latency_ms: latency }
+        let (direct, direct_until_ms) = self.direct_fields();
+        pb::ControlState { emergency_stop: self.halted.load(Ordering::SeqCst), changed_at_ms: at, latency_ms: latency, direct, direct_until_ms }
     }
 
     /// Décide, journalise puis exécute une action.
@@ -184,6 +234,7 @@ impl Core {
             action.reversible = false;
             action.inverse = None;
         }
+        let t0 = Instant::now();
         // L'inverse est déduit de l'état réel lu avant l'action, pas de ce qu'annonce l'agent.
         if !self.halted.load(Ordering::SeqCst) && action.op != "fill_secret" {
             match self.drivers.input.capture_inverse(&action) {
@@ -195,6 +246,7 @@ impl Core {
                 Err(e) => warn!(agent = %action.agent, error = %e, "état avant action illisible : inverse de l'agent conservé"),
             }
         }
+        let t_inverse = t0.elapsed();
         // Ordonnanceur : un agent sans place attend son tour au lieu de saturer le PC.
         let slot = lock(&self.scheduler)?.acquire(&action.agent, Instant::now());
         let decision = if let stella_scheduler::SlotState::Queued { position } = slot {
@@ -208,9 +260,15 @@ impl Core {
                 human.focused_app = snap.focused_app;
             }
             let human = lock(&self.human)?.clone();
-            lock(&self.arbiter)?.decide(&action, &human, Instant::now())
+            let decision = lock(&self.arbiter)?.decide(&action, &human, Instant::now());
+            if matches!(&decision, Decision::Deny { reason } if reason.contains("mode direct terminé")) {
+                self.emit("direct_mode", serde_json::json!({ "active": false, "reason": "utilisateur" }).to_string());
+            }
+            decision
         };
+        let t_decide = t0.elapsed();
         let action_id = lock(&self.journal)?.plan(&action, &decision).map_err(|e| Status::internal(e.to_string()))?;
+        let t_plan = t0.elapsed();
         let mut reply = pb::SubmitReply { action_id: action_id.clone(), ..Default::default() };
         let mut point: Option<(i32, i32)> = None;
         match &decision {
@@ -259,6 +317,14 @@ impl Core {
                     }
                     Err(e) => (ActionStatus::Failed, e.to_string()),
                 };
+                debug!(
+                    inverse_ms = t_inverse.as_millis() as u64,
+                    decide_ms = (t_decide - t_inverse).as_millis() as u64,
+                    journal_ms = (t_plan - t_decide).as_millis() as u64,
+                    inject_ms = (t0.elapsed() - t_plan).as_millis() as u64,
+                    op = %action.op,
+                    "durées de l'action"
+                );
                 if status == ActionStatus::Executed {
                     if let Some(window) = action.target.window {
                         self.thumbnail_later(action_id.clone(), window);
@@ -286,11 +352,18 @@ impl Core {
 
     /// Petite image de la fenêtre après l'action, pour la frise (en arrière-plan).
     fn thumbnail_later(&self, action_id: String, window: u64) {
+        // File pleine (rafale de centaines d'actions) : la vignette est sautée, l'action jamais ralentie.
+        if let Err(std::sync::mpsc::TrySendError::Full(_)) = self.thumbnails.try_send((action_id, window)) {
+            debug!("vignette sautée : file pleine");
+        }
+    }
+
+    fn thumbnail_now(&self, action_id: &str, window: u64) {
         let frame = self.drivers.capture.capture_window(window, 320);
         if let Ok(frame) = frame {
             if !frame.data.is_empty() {
                 if let Ok(mut journal) = self.journal.lock() {
-                    let _ = journal.save_thumbnail(&action_id, &frame.data);
+                    let _ = journal.save_thumbnail(action_id, &frame.data);
                 }
             }
         }
@@ -476,6 +549,11 @@ impl ControlApi for Service {
 
     async fn get_state(&self, _: Request<pb::Empty>) -> Result<Response<pb::ControlState>, Status> {
         Ok(Response::new(self.0.state()))
+    }
+
+    async fn set_direct(&self, request: Request<pb::DirectRequest>) -> Result<Response<pb::ControlState>, Status> {
+        let req = request.into_inner();
+        Ok(Response::new(self.0.set_direct(req.enabled, if req.minutes == 0 { 30 } else { req.minutes })))
     }
 }
 

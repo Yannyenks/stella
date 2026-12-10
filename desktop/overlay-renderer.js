@@ -58,6 +58,10 @@ window.stellaOverlay.onEvent((e) => {
     document.getElementById('arret').style.display = 'block';
     return;
   }
+  if (e.kind === 'direct_mode') {
+    document.getElementById('direct').style.display = e.active && !frozen ? 'block' : 'none';
+    return;
+  }
   if (e.kind === 'resume') {
     frozen = false;
     document.getElementById('arret').style.display = 'none';

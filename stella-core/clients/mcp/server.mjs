@@ -38,7 +38,8 @@ const server = new McpServer(
       "Si une action demande l'accord de l'utilisateur, une carte s'affiche dans STELLA et bureau_agir attend sa réponse : ne la contournez jamais. " +
       "S'il répond « deny », n'insistez pas et expliquez pourquoi. Mots de passe : ne les demandez jamais ; utilisez coffre_lister puis coffre_saisir (vous ne voyez jamais la valeur). " +
       "Tâche incertaine (« fais-moi 3 versions », « essaie plusieurs façons ») : branches_creer, un sous-agent par branche en parallèle, branches_evaluer, puis branches_fusionner après l'accord de l'utilisateur. " +
-      "Travaillez EN PARALLÈLE de l'utilisateur : ouvrez les logiciels avec bureau_ouvrir_application (écran invisible), n'utilisez jamais sa souris ni son clavier ; il vous suit dans Constellation.",
+      "Par défaut, travaillez EN PARALLÈLE de l'utilisateur : ouvrez les logiciels avec bureau_ouvrir_application (écran invisible), sans sa souris ni son clavier ; il vous suit dans Constellation. " +
+      "Quand il vous donne la main (mode direct, Ctrl+Alt+D), vos clics et saisies passent par le vrai curseur sur son écran, à vitesse machine : agissez sur les éléments nommés comme d'habitude, l'arbitre s'en charge.",
   },
 );
 
@@ -171,15 +172,16 @@ async function awaitPermission(id, reason) {
     }
     if (status === 'approved') {
       // L'action a été exécutée par stella-core au moment du clic ; on lit son résultat au journal.
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < 50; i++) {
         const entries = await core.journal({ limit: 40 }).catch(() => []);
         const done = entries.find((e) => e.action?.approval_id === `utilisateur:${id}` && e.status !== 'planned');
         if (done) return { decision: 'allow', statut: done.status, accord: 'utilisateur', detail: done.detail || undefined };
-        await sleep(250);
+        await sleep(100);
       }
       return { decision: 'allow', statut: 'approved', accord: 'utilisateur' };
     }
-    await sleep(800);
+    // Tube local, lecture quasi gratuite : la validation est prise en compte en 200 ms au plus.
+    await sleep(200);
   }
   return {
     decision: 'ask',
@@ -607,7 +609,7 @@ server.registerTool(
       application: z.string().max(120).optional().describe('Exécutable (excel.exe, notepad.exe…) ; facultatif si un document est donné'),
       document: z.string().max(400).optional().describe('Chemin absolu du document à ouvrir'),
       intention: z.string().min(3).max(160).describe("Ce que vous faites, affiché à l'utilisateur"),
-      ecran: z.enum(['invisible', 'reel']).default('invisible').describe('« reel » seulement si l’utilisateur veut voir la fenêtre sur son écran'),
+      ecran: z.enum(['invisible', 'reel', 'auto']).default('auto').describe('« auto » : écran réel en mode direct, écran invisible sinon'),
       branche: z.string().max(40).optional(),
     },
   },
@@ -629,14 +631,16 @@ server.registerTool(
       spawn('cmd.exe', args, { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: false }).unref();
       const wantedApp = application ? path.basename(application).toLowerCase().replace(/\.exe$/, '') : null;
       let found = null;
-      for (let i = 0; i < 60 && !found; i++) {
-        await sleep(250);
+      for (let i = 0; i < 150 && !found; i++) {
+        await sleep(100);
         const fresh = (await core.windows()).filter((w) => !before.has(w.window) && w.title);
         found = fresh.find((w) => !wantedApp || (w.app || '').toLowerCase().replace(/\.exe$/, '') === wantedApp) ?? (wantedApp ? null : fresh[0]);
       }
       if (!found) return fail('Le logiciel a été lancé mais aucune fenêtre n’est apparue en 15 secondes (déjà ouvert ? il réutilise peut-être une fenêtre existante : voyez bureau_fenetres).');
       let screen = 'real';
-      if (ecran === 'invisible') {
+      // Mode direct accordé : l'utilisateur veut voir Stella travailler sur son écran.
+      const direct = ecran === 'auto' ? Boolean((await core.getState().catch(() => ({}))).direct) : ecran === 'reel';
+      if (!direct) {
         const screens = await core.screens();
         screen = screens.find((x) => x.kind === 'virtual')?.id ?? (await core.createScreen(1920, 1080)).find((x) => x.kind === 'virtual')?.id ?? 'real';
         if (screen !== 'real') await core.moveWindow(found.window, screen);

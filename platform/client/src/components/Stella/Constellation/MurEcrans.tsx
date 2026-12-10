@@ -186,7 +186,7 @@ export default function Dashboard() {
               </ul>
             ))}
           {view === 'missions' && <Missions />}
-          {view === 'mur' && <Mur agents={agents} onFocus={pick} move={moveWindow} />}
+          {view === 'mur' && <Mur agents={agents} screens={data?.screens ?? []} onFocus={pick} move={moveWindow} />}
           {view === 'focus' && <Focus agents={agents} agent={focused} onPick={setFocused} move={moveWindow} />}
           {view === 'branches' && (
             <Branches agents={agents} emptyHint="Les bureaux parallèles apparaissent ici quand Stella essaie plusieurs approches d’une même tâche." />

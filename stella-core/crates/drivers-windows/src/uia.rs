@@ -124,9 +124,17 @@ pub fn perform(action_op: &str, target: &Target, args: &std::collections::BTreeM
                 value.SetValue(&BSTR::from(text.as_str())).map_err(|e| DriverError::Rejected(e.message().to_string()))?;
                 // Vérification après action : certaines applications (Excel) confirment avant
                 // d'enregistrer. On relit depuis une recherche neuve ; une seule réécriture si besoin.
+                // Relecture immédiate, puis toutes les 10 ms pendant 150 ms au plus : la plupart des
+                // champs confirment tout de suite, on n'attend que ceux qui en ont besoin.
                 let verify = || -> Option<String> {
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                    find(&auto, target).ok().and_then(|fresh| read_value(&fresh))
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(150);
+                    loop {
+                        let seen = read_value(&element).filter(|v| v == &text).or_else(|| find(&auto, target).ok().and_then(|fresh| read_value(&fresh)));
+                        if seen.as_deref() == Some(text.as_str()) || std::time::Instant::now() >= deadline {
+                            return seen;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
                 };
                 let mut observed = verify();
                 if observed.as_deref() != Some(text.as_str()) {

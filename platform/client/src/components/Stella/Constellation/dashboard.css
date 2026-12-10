@@ -115,3 +115,39 @@
   .cst-track { grid-template-columns: 64px minmax(0, 1fr); }
   .cst-rail-pop { flex-direction: column; }
 }
+
+/* Mur d'écrans en bureau étendu : un moniteur par écran, fenêtres en direct à l'intérieur */
+.cst-desk { display: flex; gap: 18px; overflow-x: auto; padding: 4px 2px 12px; scroll-snap-type: x proximity; }
+.cst-monitor {
+  flex: 0 0 min(620px, 88vw); scroll-snap-align: start; display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 10px 12px; border-radius: 22px; background: #160b2e; color: #efe9ff;
+  box-shadow: 0 0 0 1px rgba(169, 120, 255, 0.25), 0 24px 50px -28px rgba(28, 11, 61, 0.8);
+}
+.cst-monitor.is-real { box-shadow: 0 0 0 1.5px rgba(52, 211, 153, 0.45), 0 24px 50px -28px rgba(28, 11, 61, 0.8); }
+.cst-monitor > header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 2px 6px; font-size: 12.5px; color: #a99cc8; }
+.cst-monitor > header strong { font: 600 14px var(--theme-display-font-family, Outfit, Inter, sans-serif); color: #fff; }
+.cst-monitor-screen {
+  position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #05020c;
+  display: grid; gap: 4px; padding: 4px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.cst-monitor-screen.n-1 { grid-template-columns: 1fr; }
+.cst-monitor-screen.n-2 { grid-template-columns: 1fr 1fr; }
+.cst-monitor-screen.n-3, .cst-monitor-screen.n-4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.cst-monitor-idle { margin: auto; color: #6b5f86; font-size: 13px; grid-column: 1 / -1; align-self: center; text-align: center; }
+.cst-pane { position: relative; min-width: 0; min-height: 0; border-radius: 10px; overflow: hidden; background: #0e0720; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cst-agent) 55%, transparent); }
+.cst-pane .cst-view { width: 100%; height: 100%; }
+.cst-pane .cst-frame { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; }
+.cst-pane-bar {
+  position: absolute; left: 6px; right: 6px; top: 6px; display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 999px;
+  background: rgba(14, 7, 32, 0.78); backdrop-filter: blur(6px); font-size: 11.5px; pointer-events: none;
+}
+.cst-pane-bar strong { font-size: 12px; }
+.cst-pane-bar .cst-app { color: #cfc4ea; }
+.cst-pane-actions { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 6px; opacity: 0; transition: opacity 0.15s; }
+.cst-pane:hover .cst-pane-actions, .cst-pane:focus-within .cst-pane-actions { opacity: 1; }
+.cst-pane-actions button { border: 0; border-radius: 999px; min-height: 30px; padding: 0 12px; font-size: 12px; font-weight: 600; cursor: pointer; background: rgba(255, 255, 255, 0.14); color: #fff; backdrop-filter: blur(6px); }
+.cst-pane-actions button.is-main { background: #7c3aed; }
+.cst-pane-actions button:focus-visible { outline: 2px solid #c4a8ff; outline-offset: 2px; }
+.cst-monitor-intent { margin: 0; padding: 0 6px; font-size: 12.5px; color: #cfc4ea; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: none) { .cst-pane-actions { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .cst-pane-actions { transition: none; } }

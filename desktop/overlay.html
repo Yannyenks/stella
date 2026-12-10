@@ -25,6 +25,11 @@
   .agent.refus .bulle { background: rgba(127, 29, 29, .92); border-color: rgba(252, 165, 165, .5); }
   .halo { position: fixed; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid; animation: halo .7s ease-out forwards; }
   @keyframes halo { from { transform: scale(.6); opacity: 1; } to { transform: scale(4.2); opacity: 0; } }
+  #direct {
+    position: fixed; top: 24px; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 999px;
+    background: #2a1159; color: #fff; font: 600 14px Inter, 'Segoe UI', sans-serif;
+    box-shadow: 0 0 0 2px #8b5cf6, 0 12px 30px -10px rgba(0,0,0,.6); display: none;
+  }
   #arret {
     position: fixed; top: 24px; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 999px;
     background: #7f1d1d; color: #fff; font: 600 14px Inter, 'Segoe UI', sans-serif; box-shadow: 0 12px 30px -10px rgba(0,0,0,.6);
@@ -35,6 +40,7 @@
 </head>
 <body>
   <canvas id="traine"></canvas>
+  <div id="direct" role="status">Mode direct : Stella pilote votre souris et votre clavier — bougez la souris pour reprendre la main</div>
   <div id="arret" role="status">Arrêt d’urgence : tous les agents sont figés — pour reprendre, cliquez sur l’icône STELLA près de l’horloge, puis « Reprendre les agents »</div>
   <script src="overlay-renderer.js"></script>
 </body>

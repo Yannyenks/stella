@@ -31,6 +31,9 @@ pub enum InjectionMethod {
     Targeted,
     /// Prêt du vrai clavier et de la vraie souris, 300 ms au plus, utilisateur inactif.
     FocusLease,
+    /// Mode direct, accordé par l'utilisateur : Stella pilote le vrai curseur et le clavier sur
+    /// l'écran réel, à vitesse machine ; le moindre geste de l'utilisateur lui rend la main.
+    Direct,
 }
 
 /// Élément visé par une action.

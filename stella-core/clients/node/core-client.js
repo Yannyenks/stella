@@ -123,6 +123,8 @@ function createCoreClient({ address = DEFAULT_ADDRESS, tcp, timeoutMs = 5000 } =
     emergencyStop: (source = 'api') => call('Control', 'EmergencyStop', 'StopRequest', 'ControlState', { source }),
     resume: () => call('Control', 'Resume', 'Empty', 'ControlState'),
     getState: () => call('Control', 'GetState', 'Empty', 'ControlState'),
+    /** Mode direct : Stella pilote le vrai curseur et le clavier (accordé par l'utilisateur). */
+    setDirect: (enabled, minutes = 30) => call('Control', 'SetDirect', 'DirectRequest', 'ControlState', { enabled, minutes }),
     journal: ({ agent = '', limit = 100 } = {}) =>
       call('Journal', 'List', 'ListRequest', 'ListReply', { agent, limit }).then((r) => r.entryJson.map((j) => JSON.parse(j))),
     rewind: ({ agent = '', sinceMs = 0 } = {}) => call('Journal', 'Rewind', 'RewindRequest', 'RewindReply', { agent, sinceMs }),

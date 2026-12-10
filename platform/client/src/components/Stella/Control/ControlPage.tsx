@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import type { FormEvent } from 'react';
 import OpenSidebar from '~/components/Chat/Menus/OpenSidebar';
 import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
@@ -12,6 +13,7 @@ import {
 import type { ControlAccess, ControlMode, ControlState, MissionStep } from './useStellaControl';
 import GuardSettings from './GuardSettings';
 import RemoteAccess from './RemoteAccess';
+import DirectMode from './DirectMode';
 import './control.css';
 
 const STATUS: Record<ControlMode, string> = {
@@ -139,12 +141,14 @@ export default function ControlPage() {
     return (steps.filter((s) => s.status === 'reussie').length / steps.length) * 100;
   }, [state?.mission]);
 
+  // Tout reste dans la fenêtre STELLA : aucune nouvelle fenêtre ne s'ouvre.
+  const navigate = useNavigate();
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const text = message.trim();
     if (!text) return;
     const params = new URLSearchParams({ prompt: text, submit: 'true', spec: 'stella' });
-    window.open(`/c/new?${params.toString()}`, '_blank', 'noopener');
+    navigate(`/c/new?${params.toString()}`);
     setMessage('');
   };
 
@@ -171,6 +175,9 @@ export default function ControlPage() {
         </div>
       </header>
 
+      <div className="stc-wrap">
+        <DirectMode />
+      </div>
       <main className="stc-wrap stc-app">
         <section
           className={`stc-monitor${mode === 'active' ? ' is-live' : ''}`}
@@ -298,9 +305,9 @@ export default function ControlPage() {
                 demandes s'affichent dans la conversation.
               </p>
               <div>
-                <a className="is-yes" href={`/c/${state.conversationId}`} target="_blank" rel="noopener">
+                <Link className="is-yes" to={`/c/${state.conversationId}`}>
                   Ouvrir la conversation
-                </a>
+                </Link>
               </div>
             </div>
           )}

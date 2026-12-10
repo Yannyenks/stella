@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use stella_drivers::{DriverError, DriverResult, InputDriver, Outcome};
 use stella_types::{Action, InjectionMethod, InverseOp, Target};
-use tracing::debug;
+use tracing::{debug, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -130,7 +130,162 @@ fn send(inputs: &[INPUT]) -> DriverResult<()> {
     }
 }
 
+/// Trajet du curseur : 8 pas en environ 50 ms (visible, ~20 fois plus rapide qu'une main).
+const GLIDE_STEPS: i32 = 6;
+const GLIDE_STEP: Duration = Duration::from_millis(3);
+
+/// En mode direct, au-delà de cette longueur un texte est écrit d'un bloc plutôt que tapé.
+const FAST_FILL_MIN: usize = 16;
+
+/// Attente courte et précise : `sleep` de Windows arrondit à ~15,6 ms (résolution de l'horloge),
+/// ce qui quintuplait la durée du geste. On cède le processeur sans dormir.
+fn wait_precise(d: Duration) {
+    let end = Instant::now() + d;
+    while Instant::now() < end {
+        std::thread::yield_now();
+    }
+}
+
+/// Déplacement absolu du curseur sur le bureau virtuel (tous les écrans), en coordonnées écran.
+fn absolute_move(x: i32, y: i32) -> INPUT {
+    let (vx, vy, vw, vh) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
+        )
+    };
+    let nx = (((x - vx) as i64 * 65535) / (vw - 1).max(1) as i64) as i32;
+    let ny = (((y - vy) as i64 * 65535) / (vh - 1).max(1) as i64) as i32;
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: nx, dy: ny, dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, ..Default::default() } },
+    }
+}
+
+fn key_vk(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+    let mut flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+    // Touches de navigation (Début, Fin, flèches…) : marquées « étendues », sinon Windows les prend
+    // pour celles du pavé numérique et insère de fausses frappes de Maj, non marquées comme simulées.
+    if matches!(vk, VK_HOME | VK_END | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_INSERT | VK_DELETE) {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, ..Default::default() } } }
+}
+
 impl WindowsInput {
+    /// L'utilisateur a touché la souris ou le clavier depuis `started` (les injections sont exclues).
+    fn human_since(&self, started: Instant) -> bool {
+        self.human.idle() < started.elapsed()
+    }
+
+    /// Mode direct : le vrai curseur file vers l'élément, clique ; le texte part d'un bloc.
+    fn direct(&self, action: &Action) -> DriverResult<Outcome> {
+        let started = Instant::now();
+        let (h, center) = message_target(&action.target)?;
+        let point = point_arg(&action.args).or(center);
+        unsafe {
+            let _ = SetForegroundWindow(h);
+        }
+        let interrupted = || -> DriverResult<()> {
+            if self.halted.load(Ordering::SeqCst) {
+                return Err(DriverError::Halted);
+            }
+            if self.human_since(started) {
+                warn!(idle_ms = self.human.idle().as_millis() as u64, elapsed_ms = started.elapsed().as_millis() as u64, "mode direct interrompu par l'utilisateur");
+                return Err(DriverError::Rejected("vous avez repris la main : action interrompue".into()));
+            }
+            Ok(())
+        };
+        let glide_to = |x: i32, y: i32| -> DriverResult<()> {
+            let mut from = POINT::default();
+            unsafe {
+                let _ = GetCursorPos(&mut from);
+            }
+            for i in 1..=GLIDE_STEPS {
+                interrupted()?;
+                // Décélération en fin de trajet, comme un geste naturel.
+                let t = i as f64 / GLIDE_STEPS as f64;
+                let e = 1.0 - (1.0 - t).powi(3);
+                let px = from.x + ((x - from.x) as f64 * e).round() as i32;
+                let py = from.y + ((y - from.y) as f64 * e).round() as i32;
+                // Mouvement injecté (et marqué comme tel) : jamais confondu avec la main de l'utilisateur.
+                send(&[absolute_move(px, py)])?;
+                wait_precise(GLIDE_STEP);
+            }
+            Ok(())
+        };
+        let click = |double: bool, right: bool| -> DriverResult<()> {
+            let (down, up) = if right { (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) } else { (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) };
+            for _ in 0..if double { 2 } else { 1 } {
+                send(&[mouse(down), mouse(up)])?;
+            }
+            Ok(())
+        };
+        let type_text = |text: &str| -> DriverResult<()> {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            // Gros blocs, sans pause : la file d'entrée de Windows les absorbe ; on vérifie entre
+            // deux blocs que l'utilisateur n'a pas repris la main.
+            for chunk in units.chunks(256) {
+                interrupted()?;
+                let inputs: Vec<INPUT> = chunk.iter().flat_map(|u| [key_unicode(*u, false), key_unicode(*u, true)]).collect();
+                send(&inputs)?;
+            }
+            Ok(())
+        };
+        let op = action.op.as_str();
+        match op {
+            "click" | "double_click" | "right_click" | "invoke" | "toggle" | "select" => {
+                let (x, y) = point.ok_or_else(|| DriverError::NotFound("point du clic inconnu (élément ou x, y)".into()))?;
+                glide_to(x, y)?;
+                interrupted()?;
+                click(op == "double_click", op == "right_click")?;
+            }
+            "set_value" | "type" => {
+                let text = action.args.get("value").or_else(|| action.args.get("text")).cloned().unwrap_or_default();
+                if let Some((x, y)) = point {
+                    glide_to(x, y)?;
+                    click(false, false)?;
+                }
+                // Texte long : le geste reste visible (curseur, vrai clic), puis la valeur est écrite d'un
+                // coup par l'accessibilité et relue. Chaque frappe simulée coûte ~1,5 ms (crochets de
+                // Windows) : 1 000 caractères passent ainsi de 1,5 s à quelques millisecondes.
+                if op == "set_value" && text.chars().count() >= FAST_FILL_MIN {
+                    interrupted()?;
+                    // `perform` relit déjà la valeur et échoue si l'application ne l'a pas retenue.
+                    if uia::perform("set_value", &action.target, &action.args).is_ok() {
+                        debug!(elapsed_ms = started.elapsed().as_millis() as u64, chars = text.chars().count(), "action directe : saisie d'un bloc");
+                        return Ok(Outcome { observed: None, point });
+                    }
+                    // Champ qui refuse l'écriture directe : saisie au clavier, touche par touche.
+                }
+                if op == "set_value" {
+                    // Remplace le contenu du champ : Ctrl+Fin puis Ctrl+Maj+Début sélectionnent tout,
+                    // dans tous les champs (Ctrl+A n'est pas reconnu partout), puis la saisie remplace.
+                    send(&[
+                        key_vk(VK_CONTROL, false),
+                        key_vk(VK_END, false),
+                        key_vk(VK_END, true),
+                        key_vk(VK_SHIFT, false),
+                        key_vk(VK_HOME, false),
+                        key_vk(VK_HOME, true),
+                        key_vk(VK_SHIFT, true),
+                        key_vk(VK_CONTROL, true),
+                    ])?;
+                }
+                type_text(&text)?;
+            }
+            "key" => {
+                let vk: u16 = action.args.get("vk").and_then(|v| v.parse().ok()).ok_or_else(|| DriverError::Unsupported("code de touche (vk) manquant".into()))?;
+                send(&[key_vk(VIRTUAL_KEY(vk), false), key_vk(VIRTUAL_KEY(vk), true)])?;
+            }
+            other => return Err(DriverError::Unsupported(format!("mode direct : opération inconnue {other}"))),
+        }
+        debug!(elapsed_ms = started.elapsed().as_millis() as u64, op, "action directe");
+        Ok(Outcome { observed: None, point })
+    }
+
     fn focus_lease(&self, action: &Action) -> DriverResult<Outcome> {
         if self.human.idle() < LEASE_IDLE {
             return Err(DriverError::Rejected("l'utilisateur est actif : bail de focus refusé".into()));
@@ -213,6 +368,7 @@ impl InputDriver for WindowsInput {
             }
             InjectionMethod::Targeted => targeted(action),
             InjectionMethod::FocusLease => self.focus_lease(action),
+            InjectionMethod::Direct => self.direct(action),
         }
     }
 

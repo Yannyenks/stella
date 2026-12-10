@@ -54,7 +54,11 @@ if (!app.requestSingleInstanceLock()) {
     });
     // Les liens externes s'ouvrent dans le navigateur ; les pages STELLA restent dans l'application.
     win.webContents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith(URL)) return { action: 'allow' };
+      // Lien interne à STELLA : dans la même fenêtre, jamais une nouvelle.
+      if (url.startsWith(URL)) {
+        win.loadURL(url);
+        return { action: 'deny' };
+      }
       shell.openExternal(url);
       return { action: 'deny' };
     });

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use stella_drivers::{HumanSnapshot, HumanSource};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_BACK, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_BACK, VK_CONTROL, VK_D, VK_ESCAPE, VK_MENU, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, SetWindowsHookExW, TranslateMessage, HHOOK, KBDLLHOOKSTRUCT,
     LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_MOUSEMOVE, WM_SYSKEYDOWN,
@@ -170,17 +170,20 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 touch(shared);
                 let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let key = info.vkCode;
-                if down && (key == VK_ESCAPE.0 as u32 || key == VK_RETURN.0 as u32 || key == VK_BACK.0 as u32) {
+                if down && (key == VK_ESCAPE.0 as u32 || key == VK_RETURN.0 as u32 || key == VK_BACK.0 as u32 || key == VK_D.0 as u32) {
                     let ctrl = GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0;
                     let alt = GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000 != 0;
                     if ctrl && alt {
                         // Ctrl+Alt+Échap : arrêt d'urgence. Ctrl+Alt+Entrée / Ctrl+Alt+Retour arrière :
                         // autoriser / refuser la validation affichée, sans toucher à la souris. Ces
                         // touches sont gardées par STELLA : elles n'atteignent pas l'application active.
+                        // Ctrl+Alt+D : donner / reprendre le mode direct.
                         let source = if key == VK_ESCAPE.0 as u32 {
                             "keyboard"
                         } else if key == VK_RETURN.0 as u32 {
                             "approve"
+                        } else if key == VK_D.0 as u32 {
+                            "direct"
                         } else {
                             "refuse"
                         };

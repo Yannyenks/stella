@@ -15,6 +15,7 @@ function createOverlay(getClient) {
   let closed = false;
   /** Dernier état d'arrêt affiché (null : inconnu, à renvoyer aux couches). */
   let shownStop = null;
+  let shownDirect = null;
   let syncTimer = null;
 
   function openFor(display) {
@@ -47,6 +48,7 @@ function createOverlay(getClient) {
     windows.clear();
     for (const display of screen.getAllDisplays()) openFor(display);
     shownStop = null; // nouvelles couches : l'état leur sera renvoyé
+    shownDirect = null;
   }
 
   function sendStop(stopped) {
@@ -54,6 +56,14 @@ function createOverlay(getClient) {
     shownStop = stopped;
     for (const { win } of windows.values()) {
       if (!win.isDestroyed()) win.webContents.send('stella-overlay', { kind: stopped ? 'emergency_stop' : 'resume' });
+    }
+  }
+
+  function sendDirect(active) {
+    if (shownDirect === active) return;
+    shownDirect = active;
+    for (const { win } of windows.values()) {
+      if (!win.isDestroyed()) win.webContents.send('stella-overlay', { kind: 'direct_mode', active });
     }
   }
 
@@ -67,7 +77,9 @@ function createOverlay(getClient) {
     const client = getClient();
     if (client) {
       try {
-        sendStop(Boolean((await client.getState()).emergencyStop));
+        const state = await client.getState();
+        sendStop(Boolean(state.emergencyStop));
+        sendDirect(Boolean(state.direct));
       } catch {
         // arbitre momentanément injoignable : on garde l'affichage actuel
       }
@@ -85,6 +97,7 @@ function createOverlay(getClient) {
       return;
     }
     if (payload.kind === 'emergency_stop' || payload.kind === 'resume') return sendStop(payload.kind === 'emergency_stop');
+    if (payload.kind === 'direct_mode') return sendDirect(Boolean(payload.active));
     if (payload.x != null && payload.y != null) {
       const dip = process.platform === 'win32' ? screen.screenToDipPoint({ x: payload.x, y: payload.y }) : { x: payload.x, y: payload.y };
       const display = screen.getDisplayNearestPoint(dip);

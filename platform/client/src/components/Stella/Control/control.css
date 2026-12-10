@@ -767,3 +767,60 @@
   background: rgb(var(--stc-soft));
   color: rgb(var(--stc-hi));
 }
+/* Mode direct : Stella pilote le vrai curseur (phase 6+) */
+.stc-direct {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 14px;
+  padding: 14px 18px;
+  border-radius: 18px;
+  border: 1px solid rgb(var(--border-light));
+  background: rgb(var(--surface-primary));
+}
+.stc-direct.is-on {
+  border-color: transparent;
+  background: #0e0720;
+  color: #efe9ff;
+  box-shadow: 0 0 0 2px #8b5cf6, 0 0 32px -6px rgba(139, 92, 246, 0.8);
+}
+.stc-direct strong {
+  font-size: 16px;
+}
+.stc-direct p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: rgb(var(--text-secondary));
+  max-width: 75ch;
+}
+.stc-direct.is-on p {
+  color: #cfc4ea;
+}
+.stc-direct button {
+  border: 0;
+  border-radius: 999px;
+  min-height: 40px;
+  padding: 0 18px;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  background: rgb(var(--surface-secondary));
+  color: rgb(var(--text-primary));
+}
+.stc-direct button.is-main {
+  background: rgb(var(--stc-vio));
+  color: #fff;
+}
+.stc-direct.is-on button {
+  background: #fff;
+  color: #2a1159;
+}
+.stc-direct button:focus-visible {
+  outline: 2px solid rgb(var(--stc-hi));
+  outline-offset: 2px;
+}
+.stc-direct small {
+  color: rgb(var(--text-secondary));
+}

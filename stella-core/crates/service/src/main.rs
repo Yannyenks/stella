@@ -102,6 +102,7 @@ fn platform_drivers(core: Arc<OnceLock<Arc<stella_core::Core>>>) -> Result<stell
             std::thread::spawn(move || match source {
                 // Touches de validation : transmises à STELLA, qui répond à la validation affichée.
                 "approve" | "refuse" => core.hotkey(source),
+                "direct" => core.toggle_direct(),
                 _ => {
                     core.emergency_stop(source);
                 }
