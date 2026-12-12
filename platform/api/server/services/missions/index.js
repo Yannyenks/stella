@@ -3,6 +3,7 @@ const { logger } = require('@librechat/data-schemas');
 const { createPgStore, createMemoryStore } = require('./store');
 const { createClaudeExecutor, createFakeExecutor } = require('./claude');
 const { createOrchestrator, expandPlan } = require('./orchestrator');
+const { createCompatibleExecutor } = require('./compatible');
 
 /**
  * STELLA — service des missions orchestrées : planification (Claude Opus 5.5), validation globale,
@@ -13,6 +14,54 @@ const { createOrchestrator, expandPlan } = require('./orchestrator');
  */
 const ROOT = path.resolve(__dirname, '..', '..', '..', '..', '..');
 const DEFAULT_MAX_AGENTS = Number(process.env.STELLA_MAX_AGENTS) || 200;
+const LOCAL_ENDPOINTS = new Set(['ollama']);
+
+/**
+ * Exécuteur qui suit le cerveau choisi par le commanditaire de la mission : Claude (avec ses
+ * niveaux Opus, Sonnet, Haiku) par défaut ou quand un modèle Claude est choisi, sinon le modèle
+ * choisi (Ollama en local, DeepSeek, Mistral…) pour toute la mission.
+ */
+function createBrainRouter({ claude, getBrain, resolveEndpoint }) {
+  const cache = new Map();
+  async function forOwner(owner) {
+    const brain = owner ? await getBrain(owner).catch(() => null) : null;
+    if (!brain || brain.endpoint === 'anthropic') return claude;
+    const key = `${owner}:${brain.endpoint}:${brain.model}`;
+    const hit = cache.get(key);
+    if (hit && Date.now() - hit.at < 60_000) return hit.executor;
+    const { baseURL, apiKey } = await resolveEndpoint(brain.endpoint, owner);
+    const executor = createCompatibleExecutor({ baseURL, apiKey, model: brain.model, local: LOCAL_ENDPOINTS.has(brain.endpoint.toLowerCase()) });
+    cache.set(key, { executor, at: Date.now() });
+    return executor;
+  }
+  return {
+    models: claude.models,
+    forOwner,
+    plan: async (args) => (await forOwner(args.owner)).plan(args),
+    run: async (args) => (await forOwner(args.mission?.owner)).run(args),
+    report: async (args) => (await forOwner(args.mission?.owner)).report(args),
+  };
+}
+
+/** Adresse et clé d'un fournisseur au format OpenAI, comme pour une conversation. */
+async function resolveEndpoint(endpoint, userId) {
+  const { getCustomEndpointConfig } = require('@librechat/api');
+  const { extractEnvVariable } = require('librechat-data-provider');
+  const { getAppConfig } = require('~/server/services/Config');
+  const db = require('~/models');
+  const config = getCustomEndpointConfig({ endpoint, appConfig: await getAppConfig({ baseOnly: true }) });
+  if (!config) throw new Error(`fournisseur inconnu : ${endpoint}`);
+  let apiKey = extractEnvVariable(config.apiKey ?? '');
+  let baseURL = extractEnvVariable(config.baseURL ?? '');
+  if (apiKey === 'user_provided' || baseURL === 'user_provided') {
+    const values = await db.getUserKeyValues({ userId, name: endpoint });
+    if (apiKey === 'user_provided') apiKey = values?.apiKey;
+    if (baseURL === 'user_provided') baseURL = values?.baseURL;
+  }
+  if (!baseURL) throw new Error(`adresse de ${endpoint} absente`);
+  if (!apiKey) throw new Error(`clé ${endpoint} absente : saisissez-la dans STELLA`);
+  return { baseURL, apiKey };
+}
 
 function createMissionService({ publish }) {
   let store;
@@ -25,7 +74,10 @@ function createMissionService({ publish }) {
     logger.warn('[missions] STELLA_POSTGRES_URI absent : missions gardées en mémoire (perdues au redémarrage)');
     store = createMemoryStore();
   }
-  const executor = process.env.STELLA_MISSIONS_FAKE === '1' ? createFakeExecutor({ delayMs: 800 }) : createClaudeExecutor();
+  const executor =
+    process.env.STELLA_MISSIONS_FAKE === '1'
+      ? createFakeExecutor({ delayMs: 800 })
+      : createBrainRouter({ claude: createClaudeExecutor(), getBrain: require('~/server/services/stellaBrain').getBrain, resolveEndpoint });
   const workspace = process.env.STELLA_MISSIONS_DIR || path.join(ROOT, 'workspace', 'missions');
 
   // Notifications en direct : seulement au commanditaire de la mission (et à l'administrateur).
@@ -59,7 +111,7 @@ function createMissionService({ publish }) {
 
     /** Planifie une mission ; elle attend la validation globale de son commanditaire. */
     async plan({ owner, objective, criteria = [], budgetEur = 5, maxAgents = DEFAULT_MAX_AGENTS }) {
-      const { plan, costEur } = await executor.plan({ objective, criteria });
+      const { plan, costEur } = await executor.plan({ owner, objective, criteria });
       const steps = expandPlan(plan);
       const mission = await store.createMission({ owner, objective, criteria, budgetEur, maxAgents, steps });
       if (costEur) await store.addSpend(mission.id, costEur);
@@ -95,4 +147,4 @@ function createMissionService({ publish }) {
   };
 }
 
-module.exports = { createMissionService, DEFAULT_MAX_AGENTS };
+module.exports = { createMissionService, createBrainRouter, DEFAULT_MAX_AGENTS };

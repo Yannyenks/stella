@@ -189,6 +189,58 @@ const ownsWindow = async (req, window) => (await ownedAgents(req)).some((a) => a
  * clavier sur l'écran, à vitesse machine. Le moindre geste de l'utilisateur la lui reprend ; aussi
  * accessible par Ctrl+Alt+D, capté par stella-core.
  */
+/**
+ * Modèle principal de STELLA (son « cerveau ») pour l'utilisateur connecté : le modèle choisi
+ * devient directement le cœur du raisonnement de l'agent STELLA, avec tous ses outils.
+ */
+async function brainState(req) {
+  const { getModelsConfig } = require('~/server/controllers/ModelController');
+  const { getBrain, brainOptions, stellaAgentIds } = require('~/server/services/stellaBrain');
+  const db = require('~/models');
+  const modelsConfig = await getModelsConfig(req);
+  const [agentId] = [...stellaAgentIds(req.config)];
+  const agent = agentId ? await db.getAgent({ id: agentId }).catch(() => null) : null;
+  return {
+    current: await getBrain(req.user.id),
+    defaut: agent ? { endpoint: agent.provider, model: agent.model } : null,
+    options: brainOptions(modelsConfig),
+  };
+}
+
+router.get('/brain', async (req, res) => {
+  try {
+    res.json(await brainState(req));
+  } catch (error) {
+    logger.error('[STELLA] modèle principal illisible', error);
+    res.status(500).json({ error: 'Modèle principal indisponible.' });
+  }
+});
+
+router.put('/brain', async (req, res) => {
+  try {
+    const { setBrain } = require('~/server/services/stellaBrain');
+    const { endpoint, model } = req.body ?? {};
+    if (endpoint == null && model == null) {
+      await setBrain(req.user.id, null);
+      return res.json(await brainState(req));
+    }
+    if (typeof endpoint !== 'string' || typeof model !== 'string' || !endpoint || !model || model.length > 200) {
+      return res.status(400).json({ error: 'Fournisseur et modèle attendus.' });
+    }
+    const state = await brainState(req);
+    const offered = state.options.find((o) => o.endpoint === endpoint);
+    if (!offered?.models.includes(model)) {
+      return res.status(400).json({ error: `Modèle non disponible : ${endpoint} / ${model}.` });
+    }
+    await setBrain(req.user.id, { endpoint, model });
+    logger.info(`[STELLA] modèle principal de ${req.user.id} : ${endpoint} / ${model}`);
+    res.json({ ...state, current: { endpoint, model } });
+  } catch (error) {
+    logger.error('[STELLA] modèle principal non enregistré', error);
+    res.status(500).json({ error: 'Modèle principal non enregistré.' });
+  }
+});
+
 router.get('/control/direct', async (req, res) => {
   if (!core) return res.json({ available: false, direct: false });
   try {

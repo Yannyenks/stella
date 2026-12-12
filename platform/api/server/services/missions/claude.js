@@ -229,4 +229,4 @@ function createFakeExecutor({ delayMs = 30, costPerStep = 0.0001, failEvery = 0,
   };
 }
 
-module.exports = { createClaudeExecutor, createFakeExecutor, ExecutorError, costEur, MODELS, PRICES };
+module.exports = { createClaudeExecutor, createFakeExecutor, ExecutorError, costEur, MODELS, PRICES, PlanSchema, RULES };

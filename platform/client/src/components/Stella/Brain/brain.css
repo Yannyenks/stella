@@ -1,0 +1,77 @@
+/* Cerveau de STELLA : pastille HUD violette dans l'en-tête de conversation. */
+.stb-brain {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2.25rem;
+  padding: 0 0.8rem 0 0.65rem;
+  border-radius: 999px;
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.16), rgba(76, 29, 149, 0.08));
+  color: var(--text-primary, #ede9fe);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.stb-brain:hover,
+.stb-brain:focus-within {
+  border-color: rgba(196, 181, 253, 0.75);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18), 0 0 18px rgba(139, 92, 246, 0.25);
+}
+.stb-core {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #f5f3ff, #8b5cf6 55%, #4c1d95);
+  box-shadow: 0 0 10px rgba(167, 139, 250, 0.9);
+  animation: stb-pulse 2.4s ease-in-out infinite;
+}
+.stb-brain.is-local .stb-core {
+  background: radial-gradient(circle at 35% 35%, #ecfeff, #22d3ee 55%, #155e75);
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.8);
+}
+.stb-brain.is-saving .stb-core {
+  animation-duration: 0.6s;
+}
+.stb-label {
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(196, 181, 253, 0.85);
+}
+.stb-value {
+  font-weight: 600;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Le vrai sélecteur (accessible, natif) couvre la pastille : clavier, lecteur d'écran, mobile. */
+.stb-brain select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.stb-brain select option,
+.stb-brain select optgroup {
+  color: #1e1b4b;
+  background: #fff;
+}
+.stb-error {
+  color: #fca5a5;
+  font-size: 0.75rem;
+}
+@keyframes stb-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.8); opacity: 0.7; }
+}
+@media (max-width: 640px) {
+  .stb-label { display: none; }
+  .stb-value { max-width: 7.5rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stb-core { animation: none; }
+}

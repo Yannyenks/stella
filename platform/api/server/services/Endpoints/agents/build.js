@@ -4,10 +4,12 @@ const { isAgentsEndpoint, removeNullishValues, Constants } = require('librechat-
 const { getMCPServerTools } = require('~/server/services/Config');
 const { getAccessibleMCPServers } = require('~/server/services/MCP');
 const db = require('~/models');
+const { applyBrain } = require('~/server/services/stellaBrain');
 
 const loadAgent = (params) =>
   loadAgentFn(params, {
-    getAgent: db.getAgentWithVersionCount,
+    // Agent STELLA : le modèle principal choisi par l'utilisateur devient son cerveau.
+    getAgent: async (query) => applyBrain(params.req, await db.getAgentWithVersionCount(query)),
     getMCPServerTools,
     getAccessibleMCPServers,
   });
