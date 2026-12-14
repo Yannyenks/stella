@@ -1,4 +1,10 @@
 require('dotenv').config();
+// STELLA : clés confiées par l'utilisateur (NVIDIA par domaine…), hors du dépôt ; .env garde la priorité.
+require('dotenv').config({
+  path: process.env.STELLA_KEYS_FILE || require('path').join(require('os').homedir(), '.stella', 'cles.env'),
+  override: false,
+  quiet: true,
+});
 
 function isTruthy(value) {
   return value?.trim().toLowerCase() === 'true';

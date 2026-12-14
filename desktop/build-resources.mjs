@@ -136,10 +136,11 @@ step('stella-core (arbitre, journal, pilotes)', () => {
   copy(path.join(root, 'stella-core', 'clients'), path.join(out, 'clients'));
 });
 
-step('outils de Stella (fichiers, terminal, navigateur, missions, documents)', () => {
+step('outils de Stella (fichiers, terminal, navigateur, missions, documents, studio)', () => {
   copy(path.join(root, '.runtime', 'mcp'), path.join(stage, 'runtime', 'mcp'), { excludeFiles: ['*.map', '*.md'] });
   copy(path.join(root, 'mission-engine'), path.join(stage, 'mission-engine'), { excludeDirs: ['test'] });
   copy(path.join(root, 'document-index'), path.join(stage, 'document-index'), { excludeDirs: ['test'] });
+  copy(path.join(root, 'studio'), path.join(stage, 'studio'), { excludeDirs: ['test'] });
   copy(path.join(here, 'seed'), path.join(stage, 'seed'));
   copy(path.join(root, 'voice'), path.join(stage, 'voice'), { excludeDirs: ['cache', '__pycache__'], excludeFiles: ['essai*.wav', 'test-serveur.mp3', 'stella-complete.wav', 'essai.py'] });
 });

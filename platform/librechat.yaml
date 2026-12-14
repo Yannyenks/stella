@@ -111,6 +111,17 @@ mcpServers:
     env:
       STELLA_POSTGRES_URI: '${STELLA_POSTGRES_URI}'
     timeout: 60000
+  # Studio (code propriétaire, ../studio) : création et retouche d'images (FLUX, NVIDIA).
+  # Clé du domaine « image » lue dans ~/.stella/cles.env par le serveur lui-même.
+  studio:
+    type: stdio
+    command: node
+    args: ['C:/Users/Lenovo 24/Documents/Stella/studio/server.mjs']
+    env:
+      STELLA_IMAGES_DIR: 'C:/Users/Lenovo 24/Documents/Stella/workspace/images'
+    timeout: 240000
+    # Ses consignes (description en anglais, retouche par chemin) sont données au modèle.
+    serverInstructions: true
   # Index des documents de la machine (code propriétaire, ../document-index) : recherche plein texte
   # dans les PDF, Word, Excel, PowerPoint… Les secrets (mots de passe, .env, clés) ne sont jamais indexés.
   documents:
@@ -153,6 +164,8 @@ endpoints:
         - 'mcp:missions:*'
         # Index des documents : recherche et lecture seules (les secrets n'y sont jamais).
         - 'mcp:documents:*'
+        # Studio : crée des images dans l'espace de travail, sans rien toucher d'autre.
+        - 'mcp:studio:*'
         # Constellation : l'arbitre de stella-core vérifie déjà chaque action (politiques, priorité
         # à l'humain, effets externes). Seule l'action validée exige le clic de l'utilisateur.
         - 'mcp:constellation:bureau_fenetres'
@@ -216,14 +229,20 @@ endpoints:
       forcePrompt: false
       modelDisplayLabel: 'Ollama (local)'
 
-    # NVIDIA (build.nvidia.com) : modèles Nemotron et autres modèles ouverts, au format OpenAI.
-    # Clé gratuite à créer sur build.nvidia.com, saisie par l'utilisateur dans l'interface.
-    # La liste est lue en direct (le catalogue change) ; ceux-ci servent tant que la clé manque.
+    # NVIDIA (build.nvidia.com) : Nemotron et autres modèles ouverts, au format OpenAI.
+    # Clé du domaine « raisonnement », confiée par l'utilisateur : ~/.stella/cles.env (hors du dépôt).
+    # Le catalogue est lu en direct ; cette liste sert de repli s'il est injoignable.
     - name: 'NVIDIA'
-      apiKey: 'user_provided'
+      apiKey: '${NVIDIA_KEY_RAISONNEMENT}'
       baseURL: 'https://integrate.api.nvidia.com/v1'
       models:
-        default: ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano-30b-a3b', 'nvidia/nemotron-3-ultra-550b-a55b']
+        default:
+          - 'nvidia/nemotron-3-ultra-550b-a55b'
+          - 'nvidia/nemotron-3.5-lightning-30b-a3b'
+          - 'nvidia/nemotron-3.5-super-vl-120b-a12b'
+          - 'mistralai/mistral-large-4-1t-a52b'
+          - 'moonshotai/kimi-k3.1-pro'
+          - 'z-ai/glm-5.3-flash'
         fetch: true
       titleConvo: true
       titleModel: 'current_model'

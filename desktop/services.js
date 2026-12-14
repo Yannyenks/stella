@@ -45,6 +45,11 @@ function readEnv(file) {
   return env;
 }
 
+/** Clés d'API confiées par l'utilisateur, rangées par domaine (jamais dans Git ni l'installateur). */
+function keysFile() {
+  return process.env.STELLA_KEYS_FILE || path.join(os.homedir(), '.stella', 'cles.env');
+}
+
 function layout({ packaged, resourcesPath, userData, devRoot }) {
   if (!packaged) {
     const rt = path.join(devRoot, '.runtime');
@@ -189,7 +194,9 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
   async function startServer() {
     if (await portOpen(3080)) return report('Serveur STELLA déjà démarré');
     report('Démarrage de STELLA…');
-    const env = { ...readEnv(L.envFile), NODE_ENV: 'production', STELLA_DESKTOP: '1' };
+    // Clés confiées par l'utilisateur (NVIDIA par domaine…) : hors du dépôt et des installateurs,
+    // dans ~/.stella/cles.env ; la configuration de STELLA garde la priorité.
+    const env = { ...readEnv(keysFile()), ...readEnv(L.envFile), NODE_ENV: 'production', STELLA_DESKTOP: '1' };
     if (L.packaged) {
       env.CONFIG_PATH = writeConfig(L);
       env.STELLA_SEED_AGENTS = path.join(L.root, 'seed', 'agents.json');

@@ -69,8 +69,42 @@ async function seedStellaAgents() {
   return true;
 }
 
+/** Outils apparus dans une version récente, que l'agent STELLA reçoit à la mise à jour. */
+const STELLA_ADDED_SERVERS = ['studio'];
+const STELLA_AGENT_ID = 'agent_6A3M-teCY9U7zVezZe8n-';
+
+/**
+ * Mise à niveau idempotente : l'agent STELLA reçoit les serveurs d'outils ajoutés depuis sa
+ * création (ex. le Studio d'images), s'ils sont configurés sur ce poste. Rien n'est retiré.
+ */
+async function ensureStellaTools(configuredServers) {
+  const Agent = mongoose.models.Agent;
+  if (!Agent) return 0;
+  const wanted = STELLA_ADDED_SERVERS.filter((name) => configuredServers.has(name));
+  if (!wanted.length) return 0;
+  const agent = await Agent.findOne({ id: STELLA_AGENT_ID }, { tools: 1, mcpServerNames: 1 }).lean();
+  if (!agent) return 0;
+  const missing = wanted.filter((name) => !(agent.mcpServerNames ?? []).includes(name) || !(agent.tools ?? []).includes(`sys__all__sys_mcp_${name}`));
+  if (!missing.length) return 0;
+  await Agent.updateOne(
+    { id: STELLA_AGENT_ID },
+    { $addToSet: { mcpServerNames: { $each: missing }, tools: { $each: missing.map((name) => `sys__all__sys_mcp_${name}`) } } },
+  );
+  logger.info(`[STELLA] nouveaux outils donnés à l'agent STELLA : ${missing.join(', ')}`);
+  return missing.length;
+}
+
 /** Lance la création au démarrage, puis chaque minute jusqu'à ce qu'un premier compte existe. */
 function startStellaSeed() {
+  setTimeout(async () => {
+    try {
+      const { getAppConfig } = require('~/server/services/Config');
+      const config = await getAppConfig({ baseOnly: true });
+      await ensureStellaTools(new Set(Object.keys(config?.mcpConfig ?? config?.mcpServers ?? {})));
+    } catch (error) {
+      logger.warn(`[STELLA] mise à niveau des outils de l'agent : ${error.message}`);
+    }
+  }, 8_000).unref();
   if (!process.env.STELLA_SEED_AGENTS) {
     return;
   }
@@ -87,4 +121,4 @@ function startStellaSeed() {
   setTimeout(attempt, 5_000).unref();
 }
 
-module.exports = { seedStellaAgents, startStellaSeed };
+module.exports = { seedStellaAgents, startStellaSeed, ensureStellaTools };
