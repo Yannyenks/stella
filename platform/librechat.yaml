@@ -154,6 +154,15 @@ endpoints:
       agentModes: true
       # Bouton « Toujours autoriser » sur la fenêtre d'approbation : valable pour cet outil, dans cette conversation.
       allowAlways: true
+      # Garde « décision » (clé NVIDIA_KEY_DECISION) : avant une opération à risque (fichier écrasé,
+      # commande, clic sur « Supprimer » / « Payer » / « Envoyer »…), un modèle de décision juge si
+      # elle peut se passer d'accord. Il ne peut que demander l'accord, jamais le donner.
+      hooks:
+        - module: 'C:/Users/Lenovo 24/Documents/Stella/platform/api/server/services/stellaDecider.js'
+          matcher: '^(write_file|edit_file|edit_block|move_file|start_process|interact_with_process|execute_command|kill_process|bureau_agir)'
+          options:
+            threshold: 0.5
+            timeoutMs: 6000
       # Sans confirmation (choix de l'utilisateur, 2026-12-06 : « moins de confirmations ») :
       allow:
         # Fichiers : tout, car le serveur est limité au dossier workspace.
