@@ -1,0 +1,10 @@
+# Voix de STELLA (voice/server.py) : parole rapide (Piper) et écoute (Whisper), sans PyTorch.
+# Installée à la demande par uv au premier démarrage d'une installation (environ 150 Mo).
+# La voix clonée (Chatterbox) reste optionnelle : elle exige PyTorch et, pour être fluide, une carte graphique.
+fastapi==0.163.2
+uvicorn==0.55.0
+python-multipart==0.0.34
+faster-whisper==1.2.1
+piper-tts==1.9.1
+lameenc==1.9.0
+numpy==1.26.4

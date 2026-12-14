@@ -89,6 +89,19 @@ async function voskModel() {
   console.log('Modèle vocal prêt');
 }
 
+/** Voix rapide de STELLA (Piper, français, 63 Mo) : parole fluide sur processeur, hors ligne. */
+const PIPER_VOICE = 'fr_FR-siwis-medium';
+async function piperVoice() {
+  const target = path.join(rt, 'piper');
+  if (fs.existsSync(path.join(target, `${PIPER_VOICE}.onnx`))) return console.log('Voix rapide déjà présente');
+  fs.mkdirSync(target, { recursive: true });
+  for (const ext of ['.onnx', '.onnx.json']) {
+    const file = await download(`https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/${PIPER_VOICE}${ext}`, `${PIPER_VOICE}${ext}`);
+    fs.copyFileSync(file, path.join(target, `${PIPER_VOICE}${ext}`));
+  }
+  console.log('Voix rapide prête');
+}
+
 function mcpTools() {
   const target = path.join(rt, 'mcp');
   fs.mkdirSync(target, { recursive: true });
@@ -100,6 +113,7 @@ function mcpTools() {
 await postgres();
 await mongo();
 await voskModel();
+await piperVoice();
 mcpTools();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`Composants prêts dans ${rt}`);

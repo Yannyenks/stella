@@ -6,6 +6,7 @@
 // - aucun chemin de cette machine ne reste dans la configuration : ils sont remplacés par des
 //   marqueurs (__STELLA_RES__, __STELLA_WORKSPACE__) résolus au premier lancement.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -151,11 +152,20 @@ step('écoute des mots-clés de l’orbe (modèle Vosk, hors ligne)', () => {
   copy(model, path.join(stage, 'runtime', 'vosk', 'vosk-model-small-fr-0.22'), { excludeFiles: ['README'] });
 });
 
+step('voix rapide de STELLA (Piper, français, hors ligne)', () => {
+  const voice = path.join(root, '.runtime', 'piper');
+  for (const f of ['fr_FR-siwis-medium.onnx', 'fr_FR-siwis-medium.onnx.json']) {
+    if (!fs.existsSync(path.join(voice, f))) throw new Error(`voix Piper absente (${f}) : lancer « node fetch-runtime.mjs »`);
+  }
+  copy(voice, path.join(stage, 'runtime', 'piper'));
+});
+
 // Contrôle final : aucun secret connu de la machine de développement dans le contenu préparé.
 step('contrôle des secrets', () => {
-  const envFile = path.join(root, 'platform', '.env');
-  if (!fs.existsSync(envFile)) return; // machine de fabrication : aucun secret local à rechercher
-  const env = fs.readFileSync(envFile, 'utf8');
+  // .env de la plateforme et clés confiées par l'utilisateur (~/.stella/cles.env).
+  const envFiles = [path.join(root, 'platform', '.env'), path.join(os.homedir(), '.stella', 'cles.env')].filter((f) => fs.existsSync(f));
+  if (!envFiles.length) return; // machine de fabrication : aucun secret local à rechercher
+  const env = envFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
   const secrets = [...env.matchAll(/^[ \t]*[A-Z_]*(KEY|SECRET|TOKEN|PASSWORD|CREDS_IV|URI)[A-Z_]*[ \t]*=[ \t]*(\S{12,})[ \t]*$/gm)]
     .map((m) => m[2].replace(/^['"]|['"]$/g, ''))
     .filter((v) => !/^(user_provided|true|false|https?:\/\/[^@]*$)/.test(v));

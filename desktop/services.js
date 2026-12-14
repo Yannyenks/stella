@@ -60,6 +60,7 @@ function layout({ packaged, resourcesPath, userData, devRoot }) {
       bin: { pg: path.join(rt, 'pgsql', 'bin'), mongo: path.join(rt, 'mongodb', 'bin'), node: process.env.STELLA_NODE || 'node' },
       voicePython: path.join(rt, 'voice', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
       voiceDir: path.join(devRoot, 'voice'),
+      piperModel: path.join(rt, 'piper', 'fr_FR-siwis-medium.onnx'),
       data: rt,
       envFile: path.join(devRoot, 'platform', '.env'),
       logs: rt,
@@ -82,6 +83,9 @@ function layout({ packaged, resourcesPath, userData, devRoot }) {
     bin: { pg: path.join(res, 'runtime', 'pgsql', 'bin'), mongo: path.join(res, 'runtime', 'mongodb', 'bin'), node: path.join(res, 'runtime', 'node', exe('node')) },
     voicePython: path.join(userData, 'voix', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
     voiceDir: path.join(res, 'voice'),
+    piperModel: path.join(res, 'runtime', 'piper', 'fr_FR-siwis-medium.onnx'),
+    voiceCache: path.join(data, 'voix-cache'),
+    uv: path.join(res, 'runtime', 'uv', process.platform === 'win32' ? 'uv.exe' : 'uv'),
     data,
     envFile: path.join(data, 'stella.env'),
     logs: path.join(data, 'journaux'),
@@ -186,9 +190,46 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
     if (!(await waitPort(27017, 60, () => !child.exited))) throw new Error('MongoDB ne démarre pas (voir mongod.log)');
   }
 
+  let voiceInstall = null;
+
+  /**
+   * Installation livrée : l'environnement de la voix (Piper + Whisper, sans PyTorch, ~150 Mo) est
+   * créé par uv au premier démarrage, en arrière-plan ; STELLA est utilisable pendant ce temps.
+   */
+  function installVoice() {
+    if (voiceInstall) return voiceInstall;
+    const requirements = path.join(L.voiceDir, 'voix-requirements.txt');
+    const run = (args) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(L.uv, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+        let errors = '';
+        child.stderr.on('data', (d) => (errors = (errors + d).slice(-1500)));
+        child.on('error', reject);
+        child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(errors.trim().split('\n').pop() || `code ${code}`))));
+      });
+    voiceInstall = (async () => {
+      if (!fs.existsSync(L.uv) || !fs.existsSync(requirements)) throw new Error('uv ou voix-requirements.txt absent');
+      await run(['venv', path.dirname(path.dirname(L.voicePython)), '--python', '3.11', '--quiet']);
+      await run(['pip', 'install', '--python', L.voicePython, '--quiet', '-r', requirements]);
+    })().finally(() => {
+      voiceInstall = null;
+    });
+    return voiceInstall;
+  }
+
   async function startVoice() {
-    if ((await portOpen(8890)) || !fs.existsSync(L.voicePython)) return;
-    launch('voix', L.voicePython, ['server.py'], { cwd: L.voiceDir, env: { PYTHONIOENCODING: 'utf-8', HF_HUB_DISABLE_SYMLINKS_WARNING: '1' } });
+    if (await portOpen(8890)) return;
+    if (!fs.existsSync(L.voicePython)) {
+      if (!L.packaged) return;
+      report('Installation de la voix de STELLA (première utilisation)…');
+      installVoice()
+        .then(() => startVoice())
+        .catch((error) => fs.appendFileSync(path.join(L.logs, 'voix.log'), `Installation de la voix impossible : ${error.message}\n`));
+      return;
+    }
+    const env = { PYTHONIOENCODING: 'utf-8', HF_HUB_DISABLE_SYMLINKS_WARNING: '1', STELLA_PIPER_MODEL: L.piperModel };
+    if (L.voiceCache) env.STELLA_VOICE_CACHE = L.voiceCache;
+    launch('voix', L.voicePython, ['server.py'], { cwd: L.voiceDir, env });
   }
 
   async function startServer() {
