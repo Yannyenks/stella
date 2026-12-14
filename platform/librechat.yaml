@@ -17,7 +17,7 @@ persistence:
 # STELLA ouvre directement sur son agent principal (outils + planification + vérification).
 modelSpecs:
   prioritize: true
-  addedEndpoints: ['agents', 'anthropic', 'Ollama', 'DeepSeek', 'Mistral']
+  addedEndpoints: ['agents', 'anthropic', 'Ollama', 'NVIDIA', 'OpenRouter', 'DeepSeek', 'Mistral']
   list:
     - name: 'stella'
       label: 'STELLA'
@@ -215,6 +215,31 @@ endpoints:
       summarize: false
       forcePrompt: false
       modelDisplayLabel: 'Ollama (local)'
+
+    # NVIDIA (build.nvidia.com) : modèles Nemotron et autres modèles ouverts, au format OpenAI.
+    # Clé gratuite à créer sur build.nvidia.com, saisie par l'utilisateur dans l'interface.
+    # La liste est lue en direct (le catalogue change) ; ceux-ci servent tant que la clé manque.
+    - name: 'NVIDIA'
+      apiKey: 'user_provided'
+      baseURL: 'https://integrate.api.nvidia.com/v1'
+      models:
+        default: ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano-30b-a3b', 'nvidia/nemotron-3-ultra-550b-a55b']
+        fetch: true
+      titleConvo: true
+      titleModel: 'current_model'
+      modelDisplayLabel: 'NVIDIA'
+
+    # OpenRouter : des centaines de modèles (dont des gratuits) derrière une seule clé.
+    - name: 'OpenRouter'
+      apiKey: 'user_provided'
+      baseURL: 'https://openrouter.ai/api/v1'
+      models:
+        default: ['nvidia/nemotron-3-nano-30b-a3b:free']
+        fetch: true
+      titleConvo: true
+      titleModel: 'current_model'
+      dropParams: ['stop']
+      modelDisplayLabel: 'OpenRouter'
 
     # DeepSeek : clé fournie par l'utilisateur dans l'interface.
     - name: 'DeepSeek'

@@ -1,6 +1,7 @@
 const { GraphEvents } = require('@librechat/agents');
 const { getMCPRequestContext } = require('~/server/services/MCPRequestContext');
 require('events').EventEmitter.defaultMaxListeners = 100;
+const { reportBrainFailure } = require('~/server/services/stellaBrain');
 const { logger, MAX_AGENT_EVENT_ACTOR_ENCODING_LENGTH } = require('@librechat/data-schemas');
 const { getBufferString, HumanMessage } = require('@librechat/agents/langchain/messages');
 const {
@@ -3236,6 +3237,12 @@ class AgentClient extends BaseClient {
         memoryConfig.agent?.provider != null
       ) {
         prelimAgent = { id: Constants.EPHEMERAL_AGENT_ID, ...memoryConfig.agent };
+        // STELLA : la mémoire suit le cerveau en service (rapide avec un modèle distant, hors
+        // ligne avec un modèle local), au lieu d'un modèle fixe parfois trop lent pour elle.
+        const brain = this.options.agent?.stellaBrain;
+        if (brain?.endpoint && brain?.model) {
+          prelimAgent = { ...prelimAgent, provider: brain.endpoint, model: brain.model, model_parameters: { model: brain.model } };
+        }
       }
     } catch (error) {
       logger.error(
@@ -3277,7 +3284,7 @@ class AgentClient extends BaseClient {
         endpointOption: {
           endpoint: !isEphemeralAgentId(prelimAgent.id)
             ? EModelEndpoint.agents
-            : memoryConfig.agent?.provider,
+            : (prelimAgent.provider ?? memoryConfig.agent?.provider),
         },
         codeEnvAvailable: memoryCodeEnabled && memoryToolGrants?.runCode === true,
         statefulSessionsAvailable: memoryCapabilities.has(AgentCapabilities.stateful_code_sessions),
@@ -5191,6 +5198,8 @@ class AgentClient extends BaseClient {
         );
       } else {
         terminalRunError.log(err, abortController.signal);
+        // STELLA : un modèle en échec durable laisse la place au suivant de la relève.
+        reportBrainFailure(this.options.agent, err);
         const videoError = resolveGoogleVideoError({
           error: err,
           provider: this.options.agent?.provider,
@@ -5926,6 +5935,8 @@ class AgentClient extends BaseClient {
         );
       } else {
         terminalRunError.log(err, abortController.signal);
+        // STELLA : un modèle en échec durable laisse la place au suivant de la relève.
+        reportBrainFailure(this.options.agent, err);
         this.contentParts.push({
           type: ContentTypes.ERROR,
           [ContentTypes.ERROR]: terminalRunError.getUserFacingError(err, () =>

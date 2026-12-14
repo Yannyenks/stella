@@ -1,6 +1,8 @@
-/* Cerveau de STELLA : pastille HUD violette dans l'en-tête de conversation. */
-.stb-brain {
+/* Cerveau de STELLA : pastille HUD violette dans l'en-tête, panneau principal + relève. */
+.stb-wrap {
   position: relative;
+}
+.stb-brain {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
@@ -16,7 +18,9 @@
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 .stb-brain:hover,
-.stb-brain:focus-within {
+.stb-brain:focus-visible,
+.stb-brain[aria-expanded='true'] {
+  outline: none;
   border-color: rgba(196, 181, 253, 0.75);
   box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18), 0 0 18px rgba(139, 92, 246, 0.25);
 }
@@ -32,6 +36,13 @@
   background: radial-gradient(circle at 35% 35%, #ecfeff, #22d3ee 55%, #155e75);
   box-shadow: 0 0 10px rgba(34, 211, 238, 0.8);
 }
+.stb-brain.is-relay {
+  border-color: rgba(251, 191, 36, 0.6);
+}
+.stb-brain.is-relay .stb-core {
+  background: radial-gradient(circle at 35% 35%, #fffbeb, #f59e0b 55%, #78350f);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.85);
+}
 .stb-brain.is-saving .stb-core {
   animation-duration: 0.6s;
 }
@@ -41,37 +52,138 @@
   text-transform: uppercase;
   color: rgba(196, 181, 253, 0.85);
 }
+.stb-brain.is-relay .stb-label {
+  color: #fcd34d;
+}
 .stb-value {
   font-weight: 600;
   max-width: 14rem;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Le vrai sélecteur (accessible, natif) couvre la pastille : clavier, lecteur d'écran, mobile. */
-.stb-brain select {
+.stb-panel {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  opacity: 0;
-  cursor: pointer;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  z-index: 60;
+  width: min(24rem, calc(100vw - 2rem));
+  padding: 1rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  background: linear-gradient(160deg, rgba(30, 16, 60, 0.97), rgba(14, 7, 32, 0.98));
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45), 0 0 30px rgba(124, 58, 237, 0.2);
+  color: #ede9fe;
+  backdrop-filter: blur(12px);
+  animation: stb-in 0.16s ease-out;
 }
-.stb-brain select option,
-.stb-brain select optgroup {
+.stb-panel header strong {
+  font-size: 0.9375rem;
+}
+.stb-panel header p {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: rgba(221, 214, 254, 0.75);
+}
+.stb-alert {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.6rem;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+  font-size: 0.75rem;
+}
+.stb-row {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+  margin-bottom: 0.55rem;
+  font-size: 0.75rem;
+}
+.stb-row > span {
+  color: rgba(196, 181, 253, 0.9);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.6875rem;
+}
+.stb-row select {
+  width: 100%;
+  min-width: 0;
+  height: 2rem;
+  padding: 0 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgba(167, 139, 250, 0.3);
+  background: rgba(76, 29, 149, 0.25);
+  color: #f5f3ff;
+  font-size: 0.8125rem;
+}
+.stb-row select:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 1px;
+}
+.stb-row select option,
+.stb-row select optgroup {
   color: #1e1b4b;
   background: #fff;
 }
+.stb-down {
+  grid-column: 2;
+  color: #fcd34d;
+  font-style: normal;
+  font-size: 0.6875rem;
+}
+.stb-panel footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  font-size: 0.6875rem;
+  color: rgba(221, 214, 254, 0.6);
+}
 .stb-error {
   color: #fca5a5;
-  font-size: 0.75rem;
 }
 @keyframes stb-pulse {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(0.8); opacity: 0.7; }
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.8);
+    opacity: 0.7;
+  }
+}
+@keyframes stb-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @media (max-width: 640px) {
-  .stb-label { display: none; }
-  .stb-value { max-width: 7.5rem; }
+  .stb-label {
+    display: none;
+  }
+  .stb-value {
+    max-width: 7.5rem;
+  }
+  .stb-panel {
+    position: fixed;
+    left: 1rem;
+    right: 1rem;
+    top: 3.5rem;
+    width: auto;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .stb-core { animation: none; }
+  .stb-core,
+  .stb-panel {
+    animation: none;
+  }
 }

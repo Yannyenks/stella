@@ -195,15 +195,19 @@ const ownsWindow = async (req, window) => (await ownedAgents(req)).some((a) => a
  */
 async function brainState(req) {
   const { getModelsConfig } = require('~/server/controllers/ModelController');
-  const { getBrain, brainOptions, stellaAgentIds } = require('~/server/services/stellaBrain');
+  const { getBrain, brainOptions, stellaAgentIds, chainFor, healthOf } = require('~/server/services/stellaBrain');
   const db = require('~/models');
   const modelsConfig = await getModelsConfig(req);
   const [agentId] = [...stellaAgentIds(req.config)];
   const agent = agentId ? await db.getAgent({ id: agentId }).catch(() => null) : null;
+  const current = await getBrain(req.user.id);
+  const defaut = agent ? { endpoint: agent.provider, model: agent.model } : null;
   return {
-    current: await getBrain(req.user.id),
-    defaut: agent ? { endpoint: agent.provider, model: agent.model } : null,
+    current,
+    defaut,
     options: brainOptions(modelsConfig),
+    // Modèle réellement en service (relève comprise) et modèles mis de côté.
+    ...healthOf(chainFor(current, defaut)),
   };
 }
 
@@ -218,8 +222,8 @@ router.get('/brain', async (req, res) => {
 
 router.put('/brain', async (req, res) => {
   try {
-    const { setBrain } = require('~/server/services/stellaBrain');
-    const { endpoint, model } = req.body ?? {};
+    const { setBrain, MAX_FALLBACKS } = require('~/server/services/stellaBrain');
+    const { endpoint, model, fallbacks = [] } = req.body ?? {};
     if (endpoint == null && model == null) {
       await setBrain(req.user.id, null);
       return res.json(await brainState(req));
@@ -227,14 +231,19 @@ router.put('/brain', async (req, res) => {
     if (typeof endpoint !== 'string' || typeof model !== 'string' || !endpoint || !model || model.length > 200) {
       return res.status(400).json({ error: 'Fournisseur et modèle attendus.' });
     }
-    const state = await brainState(req);
-    const offered = state.options.find((o) => o.endpoint === endpoint);
-    if (!offered?.models.includes(model)) {
-      return res.status(400).json({ error: `Modèle non disponible : ${endpoint} / ${model}.` });
+    if (!Array.isArray(fallbacks) || fallbacks.length > MAX_FALLBACKS) {
+      return res.status(400).json({ error: `Au plus ${MAX_FALLBACKS} modèles de relève.` });
     }
-    await setBrain(req.user.id, { endpoint, model });
-    logger.info(`[STELLA] modèle principal de ${req.user.id} : ${endpoint} / ${model}`);
-    res.json({ ...state, current: { endpoint, model } });
+    const state = await brainState(req);
+    const offered = (b) => state.options.find((o) => o.endpoint === b?.endpoint)?.models.includes(b?.model);
+    const missing = [{ endpoint, model }, ...fallbacks].find((b) => typeof b?.endpoint !== 'string' || typeof b?.model !== 'string' || !offered(b));
+    if (missing) {
+      return res.status(400).json({ error: `Modèle non disponible : ${missing?.endpoint} / ${missing?.model}.` });
+    }
+    const clean = fallbacks.map((b) => ({ endpoint: b.endpoint, model: b.model }));
+    await setBrain(req.user.id, { endpoint, model, fallbacks: clean });
+    logger.info(`[STELLA] modèle principal de ${req.user.id} : ${endpoint} / ${model}${clean.length ? ` (relève : ${clean.map((b) => b.model).join(', ')})` : ''}`);
+    res.json(await brainState(req));
   } catch (error) {
     logger.error('[STELLA] modèle principal non enregistré', error);
     res.status(500).json({ error: 'Modèle principal non enregistré.' });

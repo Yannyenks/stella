@@ -231,7 +231,7 @@ export function isSendingEscape(): boolean {
 }
 
 /** Arguments qui portent du texte libre (saisie, contenu) et non une cible : jamais lus comme des chemins. */
-const FREE_TEXT_KEYS = new Set(['text', 'content', 'query', 'message', 'body', 'prompt', 'pattern', 'edits', 'new_string', 'old_string']);
+const FREE_TEXT_KEYS = new Set(['intention', 'intent', 'title', 'titre', 'description', 'reason', 'motif', 'text','content', 'query', 'message', 'body', 'prompt', 'pattern', 'edits', 'new_string', 'old_string']);
 
 function pathCandidates(value: unknown, out: string[] = [], depth = 0, key = ''): string[] {
   if (depth > 4 || FREE_TEXT_KEYS.has(key.toLowerCase())) return out;
@@ -243,11 +243,17 @@ function pathCandidates(value: unknown, out: string[] = [], depth = 0, key = '')
   return out;
 }
 
+/**
+ * Ressemble à un chemin ou à un nom de fichier : séparateur, extension, ou un seul mot.
+ * Une phrase (« Je ferme la fenêtre « Enregistrer le mot de passe ? » ») n'en est pas un.
+ */
+const looksLikePath = (s: string) => /[\\/]/.test(s) || /\.[\w-]{1,8}$/.test(s) || !/\s/.test(s);
+
 /** Renvoie le chemin sensible visé par les arguments, s'il y en a un. */
 export function findSecretPath(args: unknown): string | undefined {
   return pathCandidates(args)
     .map((s) => s.trim())
-    .find((s) => s.length < 1024 && !s.includes('\n') &&SECRET_PATH.test(s));
+    .find((s) => s.length < 1024 && !s.includes('\n') && looksLikePath(s) && SECRET_PATH.test(s));
 }
 
 const TOOL_LABELS: Record<string, string> = {

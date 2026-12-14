@@ -1,7 +1,7 @@
 const path = require('path');
 const { logger } = require('@librechat/data-schemas');
 const { createPgStore, createMemoryStore } = require('./store');
-const { createClaudeExecutor, createFakeExecutor } = require('./claude');
+const { createClaudeExecutor, createFakeExecutor, ExecutorError } = require('./claude');
 const { createOrchestrator, expandPlan } = require('./orchestrator');
 const { createCompatibleExecutor } = require('./compatible');
 
@@ -17,15 +17,17 @@ const DEFAULT_MAX_AGENTS = Number(process.env.STELLA_MAX_AGENTS) || 200;
 const LOCAL_ENDPOINTS = new Set(['ollama']);
 
 /**
- * Exécuteur qui suit le cerveau choisi par le commanditaire de la mission : Claude (avec ses
- * niveaux Opus, Sonnet, Haiku) par défaut ou quand un modèle Claude est choisi, sinon le modèle
- * choisi (Ollama en local, DeepSeek, Mistral…) pour toute la mission.
+ * Exécuteur qui suit le cerveau choisi par le commanditaire de la mission, avec sa relève :
+ * Claude (niveaux Opus, Sonnet, Haiku) quand un modèle Claude est en tête ou par défaut, sinon le
+ * modèle choisi (Ollama en local, NVIDIA Nemotron, DeepSeek, Mistral…). Si un modèle échoue pour
+ * une raison durable (crédits, clé, service injoignable), l'appel passe au suivant de la relève.
  */
-function createBrainRouter({ claude, getBrain, resolveEndpoint }) {
+function createBrainRouter({ claude, getBrain, resolveEndpoint, health = require('../stellaBrain') }) {
   const cache = new Map();
-  async function forOwner(owner) {
-    const brain = owner ? await getBrain(owner).catch(() => null) : null;
-    if (!brain || brain.endpoint === 'anthropic') return claude;
+  const CLAUDE = { endpoint: 'anthropic', model: 'claude' };
+
+  async function executorFor(brain, owner) {
+    if (brain.endpoint === 'anthropic') return claude;
     const key = `${owner}:${brain.endpoint}:${brain.model}`;
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < 60_000) return hit.executor;
@@ -34,12 +36,44 @@ function createBrainRouter({ claude, getBrain, resolveEndpoint }) {
     cache.set(key, { executor, at: Date.now() });
     return executor;
   }
+
+  /** Modèles à essayer, dans l'ordre : disponibles d'abord, mis de côté en dernier recours. */
+  async function chainOf(owner) {
+    const chosen = owner ? await getBrain(owner).catch(() => null) : null;
+    const chain = health.chainFor(chosen, CLAUDE).map((b) => (b.endpoint === 'anthropic' ? CLAUDE : b));
+    const unique = chain.filter((b, i) => chain.findIndex((c) => c.endpoint === b.endpoint && c.model === b.model) === i);
+    const up = unique.filter((b) => !health.healthOf([b]).down.length);
+    return [...up, ...unique.filter((b) => !up.includes(b))];
+  }
+
+  async function withRelay(owner, call) {
+    let lastError;
+    for (const brain of await chainOf(owner)) {
+      let executor;
+      try {
+        executor = await executorFor(brain, owner);
+      } catch (error) {
+        lastError = new ExecutorError(error.message, { retryable: false });
+        continue;
+      }
+      try {
+        return await call(executor);
+      } catch (error) {
+        lastError = error;
+        // Panne durable de ce modèle : le suivant prend le relais ; sinon l'orchestrateur réessaie.
+        const failure = health.markDown(brain, error);
+        if (!failure || failure.ms < 2 * 60_000) throw error;
+      }
+    }
+    throw lastError ?? new ExecutorError('aucun modèle disponible', { retryable: false });
+  }
+
   return {
     models: claude.models,
-    forOwner,
-    plan: async (args) => (await forOwner(args.owner)).plan(args),
-    run: async (args) => (await forOwner(args.mission?.owner)).run(args),
-    report: async (args) => (await forOwner(args.mission?.owner)).report(args),
+    forOwner: async (owner) => executorFor((await chainOf(owner))[0], owner),
+    plan: (args) => withRelay(args.owner, (e) => e.plan(args)),
+    run: (args) => withRelay(args.mission?.owner, (e) => e.run(args)),
+    report: (args) => withRelay(args.mission?.owner, (e) => e.report(args)),
   };
 }
 

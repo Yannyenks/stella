@@ -92,7 +92,50 @@ test('agent STELLA : le modèle principal remplace son modèle, les autres agent
   assert.equal(stella.model, 'claude-opus-5-5', 'agent d’origine non modifié');
   const other = { id: 'agent_autre', provider: 'anthropic', model: 'claude-opus-5-5' };
   assert.equal(await applyBrain(req, other, { getBrain }), other);
-  assert.equal(await applyBrain(req, stella, { getBrain: async () => null }), stella, 'sans choix : modèle de l’agent');
+  assert.equal((await applyBrain(req, stella, { getBrain: async () => null })).model, 'claude-opus-5-5', 'sans choix : modèle de l’agent');
   assert.equal(await applyBrain(req, stella, { getBrain: async () => { throw new Error('base indisponible'); } }), stella, 'panne : modèle de l’agent');
   assert.deepEqual(brainOptions({ agents: ['x'], anthropic: ['claude-opus-5-5'], Ollama: ['qwen'], vide: [] }).map((o) => o.endpoint), ['anthropic', 'Ollama']);
+});
+
+test('relève : crédits Claude épuisés → le suivant prend la main, puis le principal revient', async () => {
+  const brain = require(path.join(services, '..', 'stellaBrain.js'));
+  const req = { user: { id: 'u9' }, config: { modelSpecs: { list: [{ preset: { endpoint: 'agents', agent_id: 'agent_stella' } }] } } };
+  const stella = { id: 'agent_stella', provider: 'anthropic', model: 'claude-opus-5-5', model_parameters: {} };
+  const chosen = { endpoint: 'anthropic', model: 'claude-sonnet-5-5', fallbacks: [{ endpoint: 'NVIDIA', model: 'nvidia/nemotron-relai-test' }, { endpoint: 'Ollama', model: 'qwen2.5-stella:3b' }] };
+  const getBrain = async () => chosen;
+
+  let agent = await brain.applyBrain(req, stella, { getBrain });
+  assert.equal(agent.model, 'claude-sonnet-5-5');
+  // Erreur réelle d'Anthropic quand le solde est vide.
+  const failure = brain.reportBrainFailure(agent, Object.assign(new Error('Your credit balance is too low to access the Anthropic API.'), { status: 400 }));
+  assert.equal(failure.reason, 'crédits épuisés');
+  agent = await brain.applyBrain(req, stella, { getBrain });
+  assert.equal(agent.provider, 'NVIDIA', 'relève 1');
+  assert.equal(brain.reportBrainFailure(agent, Object.assign(new Error('Unauthorized'), { status: 401 })).reason, 'clé refusée');
+  agent = await brain.applyBrain(req, stella, { getBrain });
+  assert.equal(agent.model, 'qwen2.5-stella:3b', 'relève 2');
+  // Une requête refusée pour son contenu ne déclenche pas de relève.
+  assert.equal(brain.classifyFailure(Object.assign(new Error('prompt too long'), { status: 400 })), null);
+  const health = brain.healthOf(brain.chainFor(chosen, { endpoint: 'anthropic', model: 'claude-opus-5-5' }));
+  assert.equal(health.active.model, 'qwen2.5-stella:3b');
+  assert.deepEqual(health.down.map((d) => d.reason), ['crédits épuisés', 'clé refusée']);
+});
+
+test('missions : la relève passe au modèle suivant quand le premier est durablement en panne', async () => {
+  const health = require(path.join(services, '..', 'stellaBrain.js'));
+  const claude = {
+    models: {},
+    async run() {
+      throw Object.assign(new Error('requête refusée : Your credit balance is too low'), { retryable: false });
+    },
+  };
+  const router = createBrainRouter({
+    claude,
+    health,
+    getBrain: async () => ({ endpoint: 'anthropic', model: 'claude-opus-5-5', fallbacks: [{ endpoint: 'Ollama', model: 'qwen-relai-missions' }] }),
+    resolveEndpoint: async () => ({ baseURL, apiKey: 'ollama' }),
+  });
+  const out = await router.run({ mission: { ...mission, owner: 'm1' }, step: { title: 'Étape relayée' }, inputs: [] });
+  assert.equal(out.model, 'qwen-relai-missions');
+  assert.match(out.result, /Étape relayée/);
 });

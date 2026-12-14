@@ -77,6 +77,11 @@ describe('mode contrôle machine', () => {
     expect(findSecretPath({ path: 'D:/Docs/mots de passe.xlsx' })).toBe('D:/Docs/mots de passe.xlsx');
     expect(findSecretPath({ path: 'C:/Docs/rapport.docx' })).toBeUndefined();
     expect(findSecretPath({ text: 'Changez votre password demain' })).toBeUndefined();
+    // Une phrase qui parle de mot de passe n'est pas un chemin vers un secret.
+    expect(findSecretPath({ intention: 'Je ferme la fenêtre « Enregistrer le mot de passe ? » d’Edge' })).toBeUndefined();
+    expect(findSecretPath({ target: { window: 'Enregistrer le mot de passe ?', name: 'Non merci' } })).toBeUndefined();
+    expect(findSecretPath({ document: 'mots_de_passe.txt' })).toBe('mots_de_passe.txt');
+    expect(findSecretPath({ path: '.env' })).toBe('.env');
   });
 });
 

@@ -7,6 +7,10 @@ const { EModelEndpoint } = require('librechat-data-provider');
  * Le modèle choisi devient directement le cœur du raisonnement de l'agent STELLA : mêmes
  * instructions, mêmes outils (bureau, fichiers, missions…), seul le modèle change. Sans choix,
  * l'agent garde le modèle défini par l'administrateur.
+ *
+ * Relève : l'utilisateur peut ranger des modèles de secours. Un modèle qui échoue pour une raison
+ * durable (crédits épuisés, clé refusée, modèle retiré, service injoignable) est mis de côté
+ * quelques minutes et le suivant prend le relais au message suivant ; il revient tout seul ensuite.
  */
 
 /** Fournisseurs qui ne peuvent pas servir de cerveau (ce ne sont pas des modèles). */
@@ -17,10 +21,67 @@ const schema = new mongoose.Schema(
     user: { type: String, required: true, unique: true, index: true },
     endpoint: { type: String, required: true },
     model: { type: String, required: true },
+    fallbacks: { type: [{ endpoint: String, model: String, _id: false }], default: [] },
   },
   { timestamps: true, collection: 'stella_brains' },
 );
 const StellaBrain = mongoose.models.StellaBrain || mongoose.model('StellaBrain', schema);
+
+const MAX_FALLBACKS = 3;
+
+/** Modèles mis de côté après un échec : clé « fournisseur/modèle » → { jusqu'à, motif }. */
+const down = new Map();
+const idOf = (b) => `${b.endpoint}/${b.model}`;
+const isUp = (b) => (down.get(idOf(b))?.until ?? 0) <= Date.now();
+
+/**
+ * Échec d'un modèle : durable (crédits, clé, modèle introuvable, service injoignable) → 10 min
+ * de côté ; saturation ou panne passagère → 1 min. Renvoie le motif retenu, ou null si l'échec ne
+ * justifie pas de relève (requête annulée, contenu refusé…).
+ */
+function classifyFailure(error) {
+  const status = Number(error?.status ?? error?.response?.status ?? error?.statusCode ?? NaN);
+  const text = `${error?.message ?? ''} ${error?.error?.message ?? ''} ${error?.cause?.code ?? error?.code ?? ''}`.toLowerCase();
+  if (/cr[eé]dit|billing|insufficient|quota|balance|payment/.test(text) || status === 402) return { reason: 'crédits épuisés', ms: 10 * 60_000 };
+  if (status === 401 || status === 403 || /invalid.*(api[_ ]?key|x-api-key)|unauthori[sz]ed|authentication|cl[eé] (api )?(claude )?(invalide|refus[eé]e|absente)|cl[eé] refus/.test(text)) return { reason: 'clé refusée', ms: 10 * 60_000 };
+  if (status === 404 || /model.*(not found|does not exist|not available)/.test(text)) return { reason: 'modèle introuvable', ms: 10 * 60_000 };
+  if (/econnrefused|enotfound|fetch failed|socket hang up|etimedout|network|injoignable|connexion .* impossible/.test(text)) return { reason: 'service injoignable', ms: 2 * 60_000 };
+  if (status === 429 || status === 529 || status >= 500) return { reason: status === 429 ? 'saturé' : 'panne passagère', ms: 60_000 };
+  return null;
+}
+
+function markDown(brain, error) {
+  const failure = classifyFailure(error);
+  if (!brain || !failure) return null;
+  down.set(idOf(brain), { until: Date.now() + failure.ms, reason: failure.reason });
+  logger.warn(`[STELLA] ${idOf(brain)} mis de côté ${Math.round(failure.ms / 1000)} s (${failure.reason}) : le modèle suivant prend le relais`);
+  return failure;
+}
+
+/** Ordre de relève : choix principal, secours rangés, puis modèle de l'agent. Le premier disponible. */
+function chainFor(brain, agentDefault) {
+  const chain = [];
+  const seen = new Set();
+  for (const b of [brain, ...(brain?.fallbacks ?? []), agentDefault]) {
+    if (b?.endpoint && b?.model && !seen.has(idOf(b))) {
+      seen.add(idOf(b));
+      chain.push({ endpoint: b.endpoint, model: b.model });
+    }
+  }
+  return chain;
+}
+
+function pick(chain) {
+  return chain.find(isUp) ?? chain[0] ?? null;
+}
+
+/** État de la relève pour l'interface : modèle en service et modèles mis de côté. */
+function healthOf(chain) {
+  return {
+    active: pick(chain),
+    down: chain.filter((b) => !isUp(b)).map((b) => ({ ...b, reason: down.get(idOf(b)).reason, until: down.get(idOf(b)).until })),
+  };
+}
 
 /** Cache court : lu à chaque message, changé rarement. */
 const cache = new Map();
@@ -31,14 +92,16 @@ async function getBrain(userId) {
   const hit = cache.get(userId);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.brain;
   const doc = await StellaBrain.findOne({ user: userId }).lean();
-  const brain = doc ? { endpoint: doc.endpoint, model: doc.model } : null;
+  const brain = doc ? { endpoint: doc.endpoint, model: doc.model, fallbacks: (doc.fallbacks ?? []).map(({ endpoint, model }) => ({ endpoint, model })) } : null;
   cache.set(userId, { brain, at: Date.now() });
   return brain;
 }
 
 async function setBrain(userId, brain) {
   if (brain) {
-    await StellaBrain.updateOne({ user: userId }, { $set: { endpoint: brain.endpoint, model: brain.model } }, { upsert: true });
+    const fallbacks = (brain.fallbacks ?? []).slice(0, MAX_FALLBACKS);
+    brain = { endpoint: brain.endpoint, model: brain.model, fallbacks };
+    await StellaBrain.updateOne({ user: userId }, { $set: brain }, { upsert: true });
   } else {
     await StellaBrain.deleteOne({ user: userId });
   }
@@ -70,17 +133,42 @@ async function applyBrain(req, agent, deps = { getBrain }) {
   if (!agent || !req?.user?.id) return agent;
   try {
     if (!stellaAgentIds(req.config).has(agent.id)) return agent;
-    const brain = await deps.getBrain(req.user.id);
-    if (!brain || (brain.endpoint === agent.provider && brain.model === agent.model)) return agent;
+    const chosen = await deps.getBrain(req.user.id);
+    const brain = pick(chainFor(chosen, { endpoint: agent.provider, model: agent.model }));
+    if (!brain || (brain.endpoint === agent.provider && brain.model === agent.model)) {
+      return brain ? { ...agent, stellaBrain: brain } : agent;
+    }
     const sameProvider = brain.endpoint === agent.provider;
     const params = sameProvider ? { ...(agent.model_parameters ?? {}) } : {};
     if (!sameProvider && agent.model_parameters?.temperature != null) params.temperature = agent.model_parameters.temperature;
     params.model = brain.model;
-    return { ...agent, provider: brain.endpoint, model: brain.model, model_parameters: params };
+    return { ...agent, provider: brain.endpoint, model: brain.model, model_parameters: params, stellaBrain: brain };
   } catch (error) {
     logger.warn(`[STELLA] cerveau non appliqué, modèle de l'agent conservé : ${error.message}`);
     return agent;
   }
 }
 
-module.exports = { getBrain, setBrain, applyBrain, brainOptions, stellaAgentIds };
+/** Appelé quand une réponse de l'agent STELLA échoue : son modèle laisse la place au suivant. */
+function reportBrainFailure(agent, error) {
+  try {
+    return agent?.stellaBrain ? markDown(agent.stellaBrain, error) : null;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = {
+  getBrain,
+  setBrain,
+  applyBrain,
+  brainOptions,
+  stellaAgentIds,
+  chainFor,
+  pick,
+  healthOf,
+  markDown,
+  classifyFailure,
+  reportBrainFailure,
+  MAX_FALLBACKS,
+};
