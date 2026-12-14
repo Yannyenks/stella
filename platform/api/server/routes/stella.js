@@ -223,7 +223,7 @@ router.get('/brain', async (req, res) => {
 router.put('/brain', async (req, res) => {
   try {
     const { setBrain, MAX_FALLBACKS } = require('~/server/services/stellaBrain');
-    const { endpoint, model, fallbacks = [] } = req.body ?? {};
+    const { endpoint, model, fallbacks = [], rapide = null } = req.body ?? {};
     if (endpoint == null && model == null) {
       await setBrain(req.user.id, null);
       return res.json(await brainState(req));
@@ -236,12 +236,12 @@ router.put('/brain', async (req, res) => {
     }
     const state = await brainState(req);
     const offered = (b) => state.options.find((o) => o.endpoint === b?.endpoint)?.models.includes(b?.model);
-    const missing = [{ endpoint, model }, ...fallbacks].find((b) => typeof b?.endpoint !== 'string' || typeof b?.model !== 'string' || !offered(b));
+    const missing = [{ endpoint, model }, ...fallbacks, ...(rapide ? [rapide] : [])].find((b) => typeof b?.endpoint !== 'string' || typeof b?.model !== 'string' || !offered(b));
     if (missing) {
       return res.status(400).json({ error: `Modèle non disponible : ${missing?.endpoint} / ${missing?.model}.` });
     }
     const clean = fallbacks.map((b) => ({ endpoint: b.endpoint, model: b.model }));
-    await setBrain(req.user.id, { endpoint, model, fallbacks: clean });
+    await setBrain(req.user.id, { endpoint, model, fallbacks: clean, rapide: rapide ? { endpoint: rapide.endpoint, model: rapide.model } : null });
     logger.info(`[STELLA] modèle principal de ${req.user.id} : ${endpoint} / ${model}${clean.length ? ` (relève : ${clean.map((b) => b.model).join(', ')})` : ''}`);
     res.json(await brainState(req));
   } catch (error) {

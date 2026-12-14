@@ -187,3 +187,9 @@
     animation: none;
   }
 }
+.stb-hint {
+  grid-column: 2;
+  font-style: normal;
+  font-size: 0.6875rem;
+  color: rgba(221, 214, 254, 0.55);
+}

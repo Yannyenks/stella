@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { logger } = require('@librechat/data-schemas');
 const { EModelEndpoint } = require('librechat-data-provider');
+const { difficulty } = require('./stellaRouting');
 
 /**
  * STELLA — modèle principal (« cerveau ») choisi par chaque utilisateur.
@@ -22,6 +23,8 @@ const schema = new mongoose.Schema(
     endpoint: { type: String, required: true },
     model: { type: String, required: true },
     fallbacks: { type: [{ endpoint: String, model: String, _id: false }], default: [] },
+    // Modèle rapide : prend les demandes simples (salutations, questions courtes, ordres directs).
+    rapide: { type: { endpoint: String, model: String, _id: false }, default: null },
   },
   { timestamps: true, collection: 'stella_brains' },
 );
@@ -92,7 +95,14 @@ async function getBrain(userId) {
   const hit = cache.get(userId);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.brain;
   const doc = await StellaBrain.findOne({ user: userId }).lean();
-  const brain = doc ? { endpoint: doc.endpoint, model: doc.model, fallbacks: (doc.fallbacks ?? []).map(({ endpoint, model }) => ({ endpoint, model })) } : null;
+  const brain = doc
+    ? {
+        endpoint: doc.endpoint,
+        model: doc.model,
+        fallbacks: (doc.fallbacks ?? []).map(({ endpoint, model }) => ({ endpoint, model })),
+        rapide: doc.rapide?.endpoint && doc.rapide?.model ? { endpoint: doc.rapide.endpoint, model: doc.rapide.model } : null,
+      }
+    : null;
   cache.set(userId, { brain, at: Date.now() });
   return brain;
 }
@@ -100,7 +110,8 @@ async function getBrain(userId) {
 async function setBrain(userId, brain) {
   if (brain) {
     const fallbacks = (brain.fallbacks ?? []).slice(0, MAX_FALLBACKS);
-    brain = { endpoint: brain.endpoint, model: brain.model, fallbacks };
+    const rapide = brain.rapide?.endpoint && brain.rapide?.model ? { endpoint: brain.rapide.endpoint, model: brain.rapide.model } : null;
+    brain = { endpoint: brain.endpoint, model: brain.model, fallbacks, rapide };
     await StellaBrain.updateOne({ user: userId }, { $set: brain }, { upsert: true });
   } else {
     await StellaBrain.deleteOne({ user: userId });
@@ -134,15 +145,18 @@ async function applyBrain(req, agent, deps = { getBrain }) {
   try {
     if (!stellaAgentIds(req.config).has(agent.id)) return agent;
     const chosen = await deps.getBrain(req.user.id);
-    const brain = pick(chainFor(chosen, { endpoint: agent.provider, model: agent.model }));
+    // Routage par difficulté : une demande simple va au modèle rapide (s'il est disponible).
+    const level = difficulty({ text: req.body?.text, files: req.body?.files });
+    const fast = level === 'simple' && chosen?.rapide && isUp(chosen.rapide) ? chosen.rapide : null;
+    const brain = fast ?? pick(chainFor(chosen, { endpoint: agent.provider, model: agent.model }));
     if (!brain || (brain.endpoint === agent.provider && brain.model === agent.model)) {
-      return brain ? { ...agent, stellaBrain: brain } : agent;
+      return brain ? { ...agent, stellaBrain: brain, stellaLevel: level } : agent;
     }
     const sameProvider = brain.endpoint === agent.provider;
     const params = sameProvider ? { ...(agent.model_parameters ?? {}) } : {};
     if (!sameProvider && agent.model_parameters?.temperature != null) params.temperature = agent.model_parameters.temperature;
     params.model = brain.model;
-    return { ...agent, provider: brain.endpoint, model: brain.model, model_parameters: params, stellaBrain: brain };
+    return { ...agent, provider: brain.endpoint, model: brain.model, model_parameters: params, stellaBrain: brain, stellaLevel: level };
   } catch (error) {
     logger.warn(`[STELLA] cerveau non appliqué, modèle de l'agent conservé : ${error.message}`);
     return agent;

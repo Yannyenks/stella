@@ -6,7 +6,7 @@ import './brain.css';
 type Brain = { endpoint: string; model: string };
 type Down = Brain & { reason: string; until: number };
 type BrainState = {
-  current: (Brain & { fallbacks?: Brain[] }) | null;
+  current: (Brain & { fallbacks?: Brain[]; rapide?: Brain | null }) | null;
   defaut: Brain | null;
   active: Brain | null;
   down: Down[];
@@ -77,7 +77,7 @@ export default function BrainSelector() {
     retry: false,
   });
   const save = useMutation({
-    mutationFn: (body: (Brain & { fallbacks: Brain[] }) | null) =>
+    mutationFn: (body: (Brain & { fallbacks: Brain[]; rapide: Brain | null }) | null) =>
       request.put('/api/stella/brain', body ?? {}) as Promise<BrainState>,
     onSuccess: (state) => queryClient.setQueryData(['stella', 'brain'], state),
   });
@@ -104,14 +104,16 @@ export default function BrainSelector() {
   const relayed = !!active && !!chosen && !same(active, chosen);
   const local = active ? LOCAL.has(active.endpoint) : false;
   const fallbacks = data.current?.fallbacks ?? [];
+  const rapide = data.current?.rapide ?? null;
   const downOf = (b?: Brain | null) => data.down?.find((d) => same(d, b));
 
-  const commit = (primary: Brain | null, nextFallbacks: Brain[]) => {
+  const commit = (primary: Brain | null, nextFallbacks: Brain[], nextRapide: Brain | null = rapide) => {
     const head = primary ?? data.defaut;
     const clean = nextFallbacks.filter((b, i) => !same(b, head) && nextFallbacks.findIndex((c) => same(c, b)) === i);
-    if (!primary && !clean.length) return save.mutate(null);
+    const fast = same(nextRapide, head) ? null : nextRapide;
+    if (!primary && !clean.length && !fast) return save.mutate(null);
     if (!head) return;
-    save.mutate({ endpoint: head.endpoint, model: head.model, fallbacks: clean });
+    save.mutate({ endpoint: head.endpoint, model: head.model, fallbacks: clean, rapide: fast });
   };
   const setFallback = (index: number, value: string) => {
     const next = [...fallbacks];
@@ -164,6 +166,19 @@ export default function BrainSelector() {
               <ModelOptions options={data.options} />
             </select>
             {downOf(chosen) && <em className="stb-down">{downOf(chosen)?.reason}</em>}
+          </label>
+
+          <label className="stb-row">
+            <span>Rapide</span>
+            <select
+              value={key(rapide)}
+              disabled={save.isLoading}
+              onChange={(e) => commit(data.current ? { endpoint: data.current.endpoint, model: data.current.model } : null, fallbacks, parse(e.target.value))}
+            >
+              <option value="">Aucun : tout au principal</option>
+              <ModelOptions options={data.options} />
+            </select>
+            <em className="stb-hint">Salutations, questions courtes, ordres directs (« ouvre Excel »)</em>
           </label>
 
           {[...fallbacks, null].slice(0, MAX_FALLBACKS).map((b, i) => (
