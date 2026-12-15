@@ -14,6 +14,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { findElement, verify } from './brain.mjs';
 import { compare, judgeLocal, isSecretName } from './judge.mjs';
+import { templateSteps, instantiate, paramsOf, runReflex, reflexApp, ReflexError } from './reflexes.mjs';
 
 const require = createRequire(import.meta.url);
 const { createCoreClient } = require('../node/core-client.js');
@@ -39,7 +40,9 @@ const server = new McpServer(
       "S'il répond « deny », n'insistez pas et expliquez pourquoi. Mots de passe : ne les demandez jamais ; utilisez coffre_lister puis coffre_saisir (vous ne voyez jamais la valeur). " +
       "Tâche incertaine (« fais-moi 3 versions », « essaie plusieurs façons ») : branches_creer, un sous-agent par branche en parallèle, branches_evaluer, puis branches_fusionner après l'accord de l'utilisateur. " +
       "Par défaut, travaillez EN PARALLÈLE de l'utilisateur : ouvrez les logiciels avec bureau_ouvrir_application (écran invisible), sans sa souris ni son clavier ; il vous suit dans Constellation. " +
-      "Quand il vous donne la main (mode direct, Ctrl+Alt+D), vos clics et saisies passent par le vrai curseur sur son écran, à vitesse machine : agissez sur les éléments nommés comme d'habitude, l'arbitre s'en charge.",
+      "Quand il vous donne la main (mode direct, Ctrl+Alt+D), vos clics et saisies passent par le vrai curseur sur son écran, à vitesse machine : agissez sur les éléments nommés comme d'habitude, l'arbitre s'en charge. " +
+      "RÉFLEXES (le plus rapide) : avant une tâche de bureau, appelez reflexe_executer ; si elle a déjà été réussie, elle est rejouée sans vous, en quelques secondes. " +
+      "Après une tâche réussie susceptible de revenir, appelez reflexe_memoriser avec ses valeurs variables en paramètres.",
   },
 );
 
@@ -105,6 +108,9 @@ const actionSchema = {
   irreversible: z.boolean().default(false),
 };
 
+/** Actions réussies récentes de cet agent (hors branches), pour la mémorisation des réflexes. */
+const recentActions = [];
+
 /** Chaque branche agit sous son propre nom (stella-b2…), visible sur le mur d'écrans. */
 const agentFor = (branche) => (branche ? `${AGENT}-${branche.split('/')[1] || 'b'}` : AGENT);
 
@@ -135,6 +141,11 @@ async function submit(input, approvalId) {
   });
   if (reply.decision === 'simulated') {
     return { decision: 'simulated', statut: 'simulated', motif: reply.reason, conseil: "Effet simulé : il sera proposé à l'utilisateur si votre branche est gardée. Continuez comme s'il avait eu lieu." };
+  }
+  // Réflexes : les actions réussies de la tâche en cours, mémorisables d'un coup (reflexe_memoriser).
+  if (reply.status === 'executed' && !input.branche) {
+    recentActions.push({ ...input, fenetre: undefined, at: Date.now() });
+    if (recentActions.length > 200) recentActions.shift();
   }
   // Mémoire d'interface : un chemin qui a fonctionné est réutilisable par tous les agents.
   if (reply.status === 'executed' && (input.nom || input.role) && !['read', 'navigate'].includes(input.operation)) {
@@ -574,6 +585,75 @@ server.registerTool(
       return text({ attendu, ...(await verify(attendu, p.elements)) });
     } catch (e) {
       return fail(`Vérification impossible : ${e.message}`);
+    }
+  },
+);
+
+// ── Réflexes : une tâche déjà réussie, rejouée sans le modèle ──
+server.registerTool(
+  'reflexe_memoriser',
+  {
+    title: 'Mémoriser un réflexe',
+    description:
+      "Après une tâche de bureau RÉUSSIE qui pourrait revenir (saisir une facture, créer un client, relancer…) : enregistre les actions réussies " +
+      "de cette application, depuis le début de la tâche, comme un réflexe rejouable sans le modèle. Les valeurs variables deviennent des paramètres " +
+      "(ex. parametres {\"client\": \"Dupont\"} : partout où « Dupont » apparaît, le réflexe attendra la valeur du client).",
+    inputSchema: {
+      nom: z.string().min(5).max(160).describe('Ce que fait le réflexe, en langage courant (« créer une facture client dans Sage »)'),
+      application: z.string().describe('Exécutable concerné (excel.exe, sage.exe…)'),
+      parametres: z.record(z.string(), z.string()).default({}).describe('Valeurs variables de cette exécution, par nom de paramètre'),
+      depuis_minutes: z.number().int().min(1).max(240).default(30).describe('Actions prises en compte : celles des N dernières minutes'),
+    },
+  },
+  async ({ nom, application, parametres, depuis_minutes }) => {
+    try {
+      const since = Date.now() - depuis_minutes * 60_000;
+      const actions = recentActions.filter((a) => a.at >= since && a.application.toLowerCase() === application.toLowerCase());
+      const steps = templateSteps(actions, parametres);
+      await core.remember({ app: reflexApp(application), intent: nom, agent: AGENT, steps });
+      return text({ reflexe: nom, application, etapes: steps.length, parametres: paramsOf(steps) });
+    } catch (e) {
+      return fail(e instanceof ReflexError ? e.message : `Réflexe non mémorisé : ${e.message}`);
+    }
+  },
+);
+
+server.registerTool(
+  'reflexe_executer',
+  {
+    title: 'Exécuter un réflexe',
+    description:
+      "Avant une tâche de bureau, essayez d'abord ce réflexe : si la même tâche a déjà été réussie (par n'importe quel agent), elle est rejouée " +
+      "à vitesse machine, sans le modèle, chaque action restant validée par l'arbitre. Sinon (« aucun réflexe »), faites la tâche normalement, " +
+      "puis reflexe_memoriser. En cas d'arrêt, reprenez la tâche à l'étape indiquée.",
+    inputSchema: {
+      tache: z.string().min(5).max(160).describe('La tâche, en langage courant'),
+      application: z.string(),
+      fenetre: z.number().int().optional().describe('Fenêtre où rejouer (identifiant de bureau_fenetres)'),
+      port_navigateur: z.number().int().optional(),
+      parametres: z.record(z.string(), z.string()).default({}),
+    },
+  },
+  async ({ tache, application, fenetre, port_navigateur, parametres }) => {
+    try {
+      const reflex = await core.recall(reflexApp(application), tache);
+      if (!reflex?.steps?.length) return text({ reflexe: null, conseil: 'Aucun réflexe pour cette tâche : faites-la normalement, puis reflexe_memoriser.' });
+      const needed = paramsOf(reflex.steps);
+      const missing = needed.filter((name) => typeof parametres[name] !== 'string');
+      if (missing.length) return text({ reflexe: reflex.intent, parametres_requis: needed, manquants: missing, conseil: 'Rappelez reflexe_executer avec ces paramètres.' });
+      const steps = instantiate(reflex.steps, parametres);
+      const outcome = await runReflex(steps, {
+        submitStep: (step) => submit({ ...step, application, fenetre, port_navigateur, effet_externe: step.effet_externe ?? false, irreversible: step.irreversible ?? false }, null),
+      });
+      return text({
+        reflexe: reflex.intent,
+        appris_par: reflex.learnedBy,
+        utilisations: reflex.hits,
+        ...outcome,
+        conseil: outcome.termine ? undefined : `Réflexe arrêté à l'étape ${outcome.arret.etape} : reprenez la tâche à partir de là, normalement.`,
+      });
+    } catch (e) {
+      return fail(e instanceof ReflexError ? e.message : `Réflexe impossible : ${e.message}`);
     }
   },
 );
