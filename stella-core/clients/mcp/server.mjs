@@ -41,6 +41,7 @@ const server = new McpServer(
       "Tâche incertaine (« fais-moi 3 versions », « essaie plusieurs façons ») : branches_creer, un sous-agent par branche en parallèle, branches_evaluer, puis branches_fusionner après l'accord de l'utilisateur. " +
       "Par défaut, travaillez EN PARALLÈLE de l'utilisateur : ouvrez les logiciels avec bureau_ouvrir_application (écran invisible), sans sa souris ni son clavier ; il vous suit dans Constellation. " +
       "Quand il vous donne la main (mode direct, Ctrl+Alt+D), vos clics et saisies passent par le vrai curseur sur son écran, à vitesse machine : agissez sur les éléments nommés comme d'habitude, l'arbitre s'en charge. " +
+      "PLUSIEURS ACTIONS DANS UNE MÊME FENÊTRE (formulaire…) : un seul appel à bureau_enchainer plutôt qu'un bureau_agir par champ. " +
       "RÉFLEXES (le plus rapide) : avant une tâche de bureau, appelez reflexe_executer ; si elle a déjà été réussie, elle est rejouée sans vous, en quelques secondes. " +
       "Après une tâche réussie susceptible de revenir, appelez reflexe_memoriser avec ses valeurs variables en paramètres.",
   },
@@ -585,6 +586,39 @@ server.registerTool(
       return text({ attendu, ...(await verify(attendu, p.elements)) });
     } catch (e) {
       return fail(`Vérification impossible : ${e.message}`);
+    }
+  },
+);
+
+// ── Plans groupés : plusieurs actions en un seul appel du modèle ──
+const { application: _app, fenetre: _fen, port_navigateur: _port, branche: _br, ...stepFields } = actionSchema;
+server.registerTool(
+  'bureau_enchainer',
+  {
+    title: 'Enchaîner des actions',
+    description:
+      "Exécute en un seul appel une suite d'actions dans une même fenêtre (remplir tout un formulaire, puis valider) : bien plus rapide " +
+      "qu'un appel par action. Chaque action passe par l'arbitre comme bureau_agir ; la suite s'arrête à la première action non exécutée " +
+      "(l'étape est indiquée : reprenez à partir de là). Mettez « attendu » sur les actions dont l'effet compte.",
+    inputSchema: {
+      application: actionSchema.application,
+      fenetre: actionSchema.fenetre,
+      port_navigateur: actionSchema.port_navigateur,
+      branche: actionSchema.branche,
+      etapes: z.array(z.object(stepFields)).min(1).max(50),
+    },
+  },
+  async ({ application, fenetre, port_navigateur, branche, etapes }) => {
+    try {
+      const outcome = await runReflex(etapes, {
+        submitStep: (step) => submit({ ...step, application, fenetre, port_navigateur, branche }, null),
+      });
+      return text({
+        ...outcome,
+        conseil: outcome.termine ? undefined : `Arrêt à l'étape ${outcome.arret.etape} : corrigez ou reprenez à partir de là.`,
+      });
+    } catch (e) {
+      return unavailable(e);
     }
   },
 );

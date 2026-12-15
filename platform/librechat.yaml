@@ -187,6 +187,7 @@ endpoints:
         - 'mcp:constellation:bureau_terminer'
         - 'mcp:constellation:bureau_ouvrir_application'
         # Réflexes : chaque étape rejouée repasse par l'arbitre (accords, priorité à l'humain).
+        - 'mcp:constellation:bureau_enchainer'
         - 'mcp:constellation:reflexe_executer'
         - 'mcp:constellation:reflexe_memoriser'
         - 'mcp:constellation:coffre_lister'
