@@ -1,5 +1,7 @@
-// Extraction du texte des documents (PDF, Word, Excel, PowerPoint, OpenDocument, texte, HTML, RTF).
+// Extraction du texte des documents (PDF, Word, Excel, PowerPoint, OpenDocument, texte, HTML, RTF),
+// et des documents scannés (photos, PDF sans texte) quand la lecture des scans est disponible.
 import fs from 'node:fs/promises';
+import { renderPdfPages } from './ocr.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 
 export const MAX_TEXT = 300_000;
@@ -83,13 +85,35 @@ function rtfText(raw) {
     .replace(/\{\\\*[^{}]*\}|\\[a-z]+-?\d* ?|[{}]/gi, '');
 }
 
-/** Renvoie le texte du fichier, ou '' si le format ne s'y prête pas. Lève une erreur si le fichier est illisible. */
-export async function extractText(file, ext, size) {
+/** PDF sans texte (scan) : les premières pages sont rendues en images et lues. */
+async function scannedPdfText(buffer, ocr) {
+  const pages = await renderPdfPages(buffer, { maxPages: 10 });
+  const parts = [];
+  for (const png of pages) {
+    if (!ocr.available) break;
+    parts.push(await ocr.page(png, 'image/png'));
+  }
+  return parts.join('\n\n');
+}
+
+/**
+ * Renvoie le texte du fichier, ou '' si le format ne s'y prête pas. Lève une erreur si le fichier est illisible.
+ * `ocr` (facultatif, voir ocr.mjs) : lecture des photos et des PDF scannés.
+ */
+export async function extractText(file, ext, size, { ocr } = {}) {
   if (size > (MAX_BYTES[ext] ?? MAX_BYTES.default)) return '';
   const buffer = await fs.readFile(file);
   switch (ext) {
-    case 'pdf':
-      return clean(await pdfText(buffer));
+    case 'pdf': {
+      const text = clean(await pdfText(buffer));
+      // Presque aucun texte : c'est un scan (facture numérisée, contrat signé…).
+      if (text.length < 80 && ocr?.available) return clean(`${text}\n${await scannedPdfText(buffer, ocr)}`);
+      return text;
+    }
+    case 'jpg':
+    case 'jpeg':
+    case 'png':
+      return ocr?.available ? clean(await ocr.page(buffer, ext === 'png' ? 'image/png' : 'image/jpeg')) : '';
     case 'docx':
       return clean(await docxText(buffer));
     case 'xlsx':

@@ -10,7 +10,8 @@ export const KINDS = {
   document: { exts: ['pdf', 'docx', 'doc', 'odt', 'rtf', 'txt', 'md', 'html', 'htm', 'pages'], text: ['pdf', 'docx', 'odt', 'rtf', 'txt', 'md', 'html', 'htm'] },
   tableur: { exts: ['xlsx', 'xlsm', 'xls', 'ods', 'csv', 'tsv', 'numbers'], text: ['xlsx', 'xlsm', 'xls', 'ods', 'csv', 'tsv'] },
   presentation: { exts: ['pptx', 'ppt', 'odp', 'key'], text: ['pptx', 'odp'] },
-  image: { exts: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'tif', 'tiff', 'bmp', 'svg', 'psd', 'ai'], text: [] },
+  // Photos et scans : lus par la lecture des scans quand elle est disponible (clé « documents »).
+  image: { exts: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'tif', 'tiff', 'bmp', 'svg', 'psd', 'ai'], text: ['jpg', 'jpeg', 'png'] },
   video: { exts: ['mp4', 'mov', 'avi', 'mkv', 'webm', 'wmv', 'm4v'], text: [] },
   audio: { exts: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'], text: [] },
 };

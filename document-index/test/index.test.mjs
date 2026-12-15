@@ -95,7 +95,7 @@ test('règles : fichiers et contenus sensibles reconnus', () => {
 });
 
 test('scan : indexe les documents, ignore secrets, système et dépendances', async () => {
-  const result = await scan(store, { roots: [dir], exclude: [] });
+  const result = await scan(store, { roots: [dir], exclude: [], ocr: null });
   assert.equal(result.indexed, 5);
   const { rows } = await store.pool.query('SELECT name, status FROM doc_files ORDER BY name');
   assert.deepEqual(rows.map((r) => r.name), ['bilan.pdf', 'Facture_Orange_novembre.docx', 'mariage_kribi.jpg', 'réunion.txt', 'ventes_2026.xlsx'].sort((a, b) => a.localeCompare(b, 'en')).sort());
@@ -121,7 +121,7 @@ test('recherche : par nom approché et par type', async () => {
 test('rescan incrémental : inchangés non relus, supprimés retirés', async () => {
   fs.rmSync(path.join(dir, 'Notes'), { recursive: true });
   write('Factures/Facture_Orange_novembre.docx', docx('Facture rectifiée : abonnement fibre de 50 000 FCFA.'));
-  const result = await scan(store, { roots: [dir], exclude: [] });
+  const result = await scan(store, { roots: [dir], exclude: [], ocr: null });
   assert.equal(result.indexed, 1);
   assert.equal(result.unchanged, 3);
   assert.equal(result.removed, 1);
@@ -129,6 +129,6 @@ test('rescan incrémental : inchangés non relus, supprimés retirés', async ()
 });
 
 test('une racine de secrets donnée explicitement est refusée', async () => {
-  const result = await scan(store, { roots: [path.join(dir, '.ssh')], exclude: [] });
+  const result = await scan(store, { roots: [path.join(dir, '.ssh')], exclude: [], ocr: null });
   assert.equal(result.seen, 0);
 });

@@ -17,7 +17,7 @@ persistence:
 # STELLA ouvre directement sur son agent principal (outils + planification + vérification).
 modelSpecs:
   prioritize: true
-  addedEndpoints: ['agents', 'anthropic', 'Ollama', 'NVIDIA', 'OpenRouter', 'DeepSeek', 'Mistral']
+  addedEndpoints: ['agents', 'anthropic', 'Ollama', 'NVIDIA', 'NVIDIA-reserve', 'OpenRouter', 'DeepSeek', 'Mistral']
   list:
     - name: 'stella'
       label: 'STELLA'
@@ -252,6 +252,7 @@ endpoints:
         default:
           - 'nvidia/nemotron-3-ultra-550b-a55b'
           - 'nvidia/nemotron-3.5-lightning-30b-a3b'
+          - 'qwen/qwen4-35b-a3b'
           - 'nvidia/nemotron-3.5-super-vl-120b-a12b'
           - 'mistralai/mistral-large-4-1t-a52b'
           - 'moonshotai/kimi-k3.1-pro'
@@ -260,6 +261,21 @@ endpoints:
       titleConvo: true
       titleModel: 'current_model'
       modelDisplayLabel: 'NVIDIA'
+
+    # NVIDIA · réserve : seconde clé (domaine « raisonnement_2 »). Rangée en relève dans le panneau
+    # Cerveau, elle prend le relais quand la première clé est saturée ou refusée.
+    - name: 'NVIDIA-reserve'
+      apiKey: '${NVIDIA_KEY_RAISONNEMENT_2}'
+      baseURL: 'https://integrate.api.nvidia.com/v1'
+      models:
+        default:
+          - 'qwen/qwen4-35b-a3b'
+          - 'nvidia/nemotron-3.5-lightning-30b-a3b'
+          - 'nvidia/nemotron-3-ultra-550b-a55b'
+        fetch: false
+      titleConvo: true
+      titleModel: 'current_model'
+      modelDisplayLabel: 'NVIDIA · réserve'
 
     # OpenRouter : des centaines de modèles (dont des gratuits) derrière une seule clé.
     - name: 'OpenRouter'

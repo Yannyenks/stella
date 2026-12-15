@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { kindOf, skipDir, isSecretDir, isSecretFile, hasSecretContent } from './rules.mjs';
 import { extractText } from './extract.mjs';
+import { createOcr } from './ocr.mjs';
 
 /** Racines par défaut : le dossier de l'utilisateur, puis les autres disques fixes (Windows). */
 export function defaultRoots() {
@@ -33,7 +34,7 @@ export function defaultRoots() {
 /** Dossier d'installation de STELLA : jamais indexé (code, base de données, journaux). */
 const STELLA_HOME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export async function scan(store, { roots = defaultRoots(), exclude = [STELLA_HOME], concurrency = 4, onProgress = () => {}, signal } = {}) {
+export async function scan(store, { roots = defaultRoots(), exclude = [STELLA_HOME], concurrency = 4, onProgress = () => {}, signal, ocr = createOcr() } = {}) {
   const excluded = exclude.map((p) => path.resolve(p).toLowerCase());
   const scanId = await store.startScan(roots);
   const counts = { seen: 0, indexed: 0, unchanged: 0, failed: 0, excluded: 0, removed: 0 };
@@ -70,7 +71,7 @@ export async function scan(store, { roots = defaultRoots(), exclude = [STELLA_HO
         };
         if (info.extract) {
           try {
-            const text = await extractText(file, info.ext, stat.size);
+            const text = await extractText(file, info.ext, stat.size, { ocr });
             if (text && hasSecretContent(text)) {
               // Contenu sensible : le fichier ne figure pas dans l'index.
               counts.excluded++;

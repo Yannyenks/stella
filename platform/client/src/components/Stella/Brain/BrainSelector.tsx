@@ -16,7 +16,8 @@ type BrainState = {
 const PROVIDERS: Record<string, string> = {
   anthropic: 'Claude (Anthropic)',
   Ollama: 'Local · sur ce PC',
-  NVIDIA: 'NVIDIA · Nemotron',
+  NVIDIA: 'NVIDIA · Nemotron, Qwen…',
+  'NVIDIA-reserve': 'NVIDIA · réserve',
   OpenRouter: 'OpenRouter',
   openAI: 'OpenAI',
   google: 'Google',

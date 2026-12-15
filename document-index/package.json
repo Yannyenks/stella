@@ -6,12 +6,13 @@
   "type": "module",
   "main": "server.mjs",
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/index.test.mjs",
+    "test": "node --test --test-concurrency=1 test/index.test.mjs test/ocr.test.mjs",
     "scan": "node cli.mjs scan"
   },
   "license": "UNLICENSED",
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@napi-rs/canvas": "^0.1.100",
     "fflate": "0.8.3",
     "mammoth": "1.11.0",
     "pdfjs-dist": "5.5.207",

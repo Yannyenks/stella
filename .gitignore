@@ -35,3 +35,4 @@ stella-core/target/
 desktop/test/fixtures/voix/
 # Journaux créés par les tests qui chargent les services de la plateforme
 desktop/logs/
+bench/resultats/
