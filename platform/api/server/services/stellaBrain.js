@@ -45,7 +45,7 @@ const isUp = (b) => (down.get(idOf(b))?.until ?? 0) <= Date.now();
 function classifyFailure(error) {
   const status = Number(error?.status ?? error?.response?.status ?? error?.statusCode ?? NaN);
   const text = `${error?.message ?? ''} ${error?.error?.message ?? ''} ${error?.cause?.code ?? error?.code ?? ''}`.toLowerCase();
-  if (/cr[eé]dit|billing|insufficient|quota|balance|payment/.test(text) || status === 402) return { reason: 'crédits épuisés', ms: 10 * 60_000 };
+  if (/cr[eé]dit|billing|insufficient|quota|balance|payment/.test(text) || status === 402) return { reason: 'crédits épuisés', ms: 60 * 60_000 };
   if (status === 401 || status === 403 || /invalid.*(api[_ ]?key|x-api-key)|unauthori[sz]ed|authentication|cl[eé] (api )?(claude )?(invalide|refus[eé]e|absente)|cl[eé] refus/.test(text)) return { reason: 'clé refusée', ms: 10 * 60_000 };
   if (status === 404 || /model.*(not found|does not exist|not available)/.test(text)) return { reason: 'modèle introuvable', ms: 10 * 60_000 };
   if (/econnrefused|enotfound|fetch failed|socket hang up|etimedout|network|injoignable|connexion .* impossible/.test(text)) return { reason: 'service injoignable', ms: 2 * 60_000 };
@@ -62,10 +62,30 @@ function markDown(brain, error) {
 }
 
 /** Ordre de relève : choix principal, secours rangés, puis modèle de l'agent. Le premier disponible. */
-function chainFor(brain, agentDefault) {
+/**
+ * Relève de la plateforme, après celle de l'utilisateur : STELLA répond même sans réglage quand le
+ * modèle de l'agent tombe (crédits épuisés…). STELLA_FALLBACKS (« Fournisseur:modèle,… ») la
+ * remplace ; sinon : Qwen 4 sur chaque clé NVIDIA configurée, puis le modèle local.
+ */
+function platformFallbacks(env = process.env) {
+  if (env.STELLA_FALLBACKS != null) {
+    return env.STELLA_FALLBACKS.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => ({ endpoint: s.slice(0, s.indexOf(':')), model: s.slice(s.indexOf(':') + 1) }))
+      .filter((b) => b.endpoint && b.model);
+  }
+  const out = [];
+  if (env.NVIDIA_KEY_RAISONNEMENT) out.push({ endpoint: 'NVIDIA', model: 'qwen/qwen4-35b-a3b' });
+  if (env.NVIDIA_KEY_RAISONNEMENT_2) out.push({ endpoint: 'NVIDIA-reserve', model: 'qwen/qwen4-35b-a3b' });
+  out.push({ endpoint: 'Ollama', model: 'qwen2.5-stella:3b' });
+  return out;
+}
+
+function chainFor(brain, agentDefault, extra = platformFallbacks()) {
   const chain = [];
   const seen = new Set();
-  for (const b of [brain, ...(brain?.fallbacks ?? []), agentDefault]) {
+  for (const b of [brain, ...(brain?.fallbacks ?? []), agentDefault, ...extra]) {
     if (b?.endpoint && b?.model && !seen.has(idOf(b))) {
       seen.add(idOf(b));
       chain.push({ endpoint: b.endpoint, model: b.model });
@@ -179,6 +199,7 @@ module.exports = {
   brainOptions,
   stellaAgentIds,
   chainFor,
+  platformFallbacks,
   pick,
   healthOf,
   markDown,

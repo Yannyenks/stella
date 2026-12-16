@@ -1,0 +1,154 @@
+/* Mode vocal de STELLA : bouton dans l'en-tête et orbe flottante, charte violette HUD. */
+.stv-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2.25rem;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgba(167, 139, 250, 0.45);
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.35), rgba(91, 33, 182, 0.25));
+  color: #f5f3ff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.stv-trigger:hover,
+.stv-trigger:focus-visible,
+.stv-trigger[aria-pressed='true'] {
+  outline: none;
+  border-color: rgba(221, 214, 254, 0.85);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.25), 0 0 22px rgba(139, 92, 246, 0.45);
+}
+.stv-trigger-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #f472b6;
+  box-shadow: 0 0 10px rgba(244, 114, 182, 0.9);
+}
+.stv-trigger[aria-pressed='true'] .stv-trigger-dot {
+  animation: stv-blink 1s ease-in-out infinite;
+}
+
+.stv-panel {
+  position: fixed;
+  left: 50%;
+  bottom: 7.5rem;
+  z-index: 70;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  width: min(22rem, calc(100vw - 2rem));
+  padding: 1.25rem 1rem 1rem;
+  border-radius: 1.5rem;
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  background: radial-gradient(circle at 50% 0%, rgba(76, 29, 149, 0.55), rgba(14, 7, 32, 0.96) 70%);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), 0 0 40px rgba(124, 58, 237, 0.25);
+  color: #ede9fe;
+  backdrop-filter: blur(14px);
+  animation: stv-in 0.2s ease-out;
+}
+.stv-orb {
+  position: relative;
+  width: 7rem;
+  height: 7rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.stv-orb:focus-visible {
+  outline: 2px solid #c4b5fd;
+  outline-offset: 4px;
+}
+.stv-core {
+  position: absolute;
+  inset: 1.25rem;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #faf5ff, #a78bfa 40%, #6d28d9 70%, #2e1065);
+  box-shadow: 0 0 30px rgba(167, 139, 250, 0.8);
+  transform: scale(calc(1 + var(--stv-level, 0) * 0.35));
+  transition: transform 0.08s linear;
+}
+.stv-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(196, 181, 253, 0.55);
+  opacity: 0.6;
+}
+.stv-orb.is-ecoute .stv-ring {
+  animation: stv-pulse 1.4s ease-out infinite;
+}
+.stv-orb.is-transcription .stv-ring,
+.stv-orb.is-reflexion .stv-ring {
+  border-style: dashed;
+  animation: stv-spin 2.2s linear infinite;
+}
+.stv-orb.is-parole .stv-core {
+  background: radial-gradient(circle at 35% 30%, #fdf4ff, #f0abfc 40%, #a21caf 70%, #4a044e);
+  animation: stv-speak 0.9s ease-in-out infinite;
+}
+.stv-orb.is-erreur .stv-core {
+  background: radial-gradient(circle at 35% 30%, #fff1f2, #fda4af 40%, #be123c 75%);
+}
+.stv-phase {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+  font-size: 0.95rem;
+  text-align: center;
+}
+.stv-heard {
+  margin: 0;
+  max-height: 4.5rem;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  color: rgba(221, 214, 254, 0.8);
+  text-align: center;
+}
+.stv-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.6875rem;
+  color: rgba(221, 214, 254, 0.5);
+}
+.stv-close {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.75rem;
+  border: 0;
+  background: transparent;
+  color: rgba(237, 233, 254, 0.7);
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+@keyframes stv-pulse {
+  from { transform: scale(0.85); opacity: 0.8; }
+  to { transform: scale(1.15); opacity: 0; }
+}
+@keyframes stv-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes stv-speak {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+@keyframes stv-blink {
+  50% { opacity: 0.35; }
+}
+@keyframes stv-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@media (max-width: 640px) {
+  .stv-trigger-label { display: none; }
+  .stv-trigger { padding: 0 0.7rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stv-ring, .stv-core, .stv-trigger-dot, .stv-panel { animation: none !important; }
+}
