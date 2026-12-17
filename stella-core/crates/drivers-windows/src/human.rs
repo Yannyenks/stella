@@ -25,9 +25,9 @@ use crate::util::{hwnd_value, process_exe, window_pid};
 
 // Secouer volontairement la souris (6 allers-retours amples en une seconde) arrête tout ; un
 // déplacement normal vers un bouton ne doit jamais le faire : l'utilisateur travaille en parallèle.
-const SHAKE_WINDOW: Duration = Duration::from_millis(1000);
-const SHAKE_REVERSALS: usize = 6;
-const SHAKE_MIN_TRAVEL: i32 = 140;
+const SHAKE_WINDOW: Duration = Duration::from_millis(1200);
+const SHAKE_REVERSALS: usize = 8;
+const SHAKE_MIN_TRAVEL: i32 = 220;
 
 type EmergencyFn = Arc<dyn Fn(&'static str) + Send + Sync>;
 

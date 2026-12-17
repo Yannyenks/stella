@@ -47,7 +47,8 @@ test('instructions de niveau senior : méthode commune, vérification, métier e
   assert.match(def.instructions, /VÉRIFIER/);
   assert.match(def.instructions, /SYSCOHADA/);
   assert.match(def.instructions, /bureau_ouvrir_application avec « excel\.exe »/);
-  assert.deepEqual(def.mcpServerNames, ['fichiers', 'documents', 'constellation']);
+  assert.deepEqual(def.mcpServerNames, ['fichiers', 'documents', 'constellation', 'studio']);
+  assert.match(def.instructions, /creer_tableur/, 'livrables en fichiers');
   assert.ok(def.conversation_starters.length >= 3);
   // Un serveur non configuré n'est jamais attribué.
   assert.deepEqual(agents.definitionOf(entry, catalogue, new Set(['fichiers']), {}).tools, ['sys__all__sys_mcp_fichiers']);

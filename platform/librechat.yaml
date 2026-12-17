@@ -123,6 +123,7 @@ mcpServers:
     args: ['C:/Users/Lenovo 24/Documents/Stella/studio/server.mjs']
     env:
       STELLA_IMAGES_DIR: 'C:/Users/Lenovo 24/Documents/Stella/workspace/images'
+      STELLA_DOCUMENTS_DIR: 'C:/Users/Lenovo 24/Documents/Stella/workspace/documents'
     timeout: 240000
     # Ses consignes (description en anglais, retouche par chemin) sont données au modèle.
     serverInstructions: true

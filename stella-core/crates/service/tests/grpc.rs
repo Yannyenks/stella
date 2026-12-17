@@ -155,3 +155,16 @@ async fn action_mal_formee_refusee_proprement() {
     let err = ArbiterClient::new(channel).submit(pb::SubmitRequest { action_json: "{ pas du json".into() }).await.unwrap_err();
     assert_eq!(err.code(), tonic::Code::InvalidArgument);
 }
+
+#[test]
+fn souris_secouee_n_arrete_que_des_agents_au_travail() {
+    let fake = FakeDrivers::default();
+    let core = stella_core::Core::new(Journal::open_in_memory().unwrap(), fake.clone().into_drivers());
+    let window = std::time::Duration::from_secs(15);
+    // Aucun agent n'a encore agi : un geste de souris ne doit rien arrêter.
+    assert!(!core.agents_active_within(window));
+    let action: stella_types::Action = serde_json::from_str(&action("set_value", "virt-1", "EXCEL.EXE")).unwrap();
+    core.submit(action).unwrap();
+    // Un agent vient d'agir : la souris secouée l'arrête.
+    assert!(core.agents_active_within(window));
+}

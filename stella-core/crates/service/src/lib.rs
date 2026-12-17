@@ -47,6 +47,8 @@ pub struct Core {
     changed_at_ms: Mutex<(i64, f64)>,
     events: broadcast::Sender<pb::Event>,
     started: Instant,
+    /** Dernière action soumise par un agent (ms depuis le démarrage ; 0 : jamais). */
+    last_action_ms: std::sync::atomic::AtomicU64,
     /// Activité de chaque agent (fenêtres touchées, dernière intention) pour le mur d'écrans.
     agents: Mutex<std::collections::BTreeMap<String, AgentActivity>>,
     /// Places des agents (ordonnanceur) et empreintes des dernières perceptions.
@@ -115,6 +117,7 @@ impl Core {
             changed_at_ms: Mutex::new((now_ms(), 0.0)),
             events,
             started: Instant::now(),
+            last_action_ms: std::sync::atomic::AtomicU64::new(0),
             agents: Mutex::new(Default::default()),
             scheduler: Mutex::new(stella_scheduler::Scheduler::for_this_machine()),
             perceived: Mutex::new(Default::default()),
@@ -181,6 +184,12 @@ impl Core {
         (true, now_ms() + left)
     }
 
+    /// Un agent a-t-il agi sur le PC dans ce délai ? (La souris secouée n'arrête que des agents au travail.)
+    pub fn agents_active_within(&self, window: Duration) -> bool {
+        let last = self.last_action_ms.load(Ordering::Relaxed);
+        last != 0 && self.started.elapsed().saturating_sub(Duration::from_millis(last)) <= window
+    }
+
     pub fn emergency_stop(&self, source: &str) -> pb::ControlState {
         let started = Instant::now();
         self.halted.store(true, Ordering::SeqCst);
@@ -224,6 +233,7 @@ impl Core {
 
     /// Décide, journalise puis exécute une action.
     pub fn submit(&self, mut action: Action) -> Result<pb::SubmitReply, Status> {
+        self.last_action_ms.store((self.started.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
         // Bureaux parallèles : confinement à la copie, effets externes simulés.
         if let Some(reply) = self.branch_gate(&action)? {
             return Ok(reply);

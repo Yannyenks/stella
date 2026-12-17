@@ -103,6 +103,11 @@ fn platform_drivers(core: Arc<OnceLock<Arc<stella_core::Core>>>) -> Result<stell
                 // Touches de validation : transmises à STELLA, qui répond à la validation affichée.
                 "approve" | "refuse" => core.hotkey(source),
                 "direct" => core.toggle_direct(),
+                // Souris secouée : arrêt seulement si un agent agit sur le PC (sinon, un geste
+                // ordinaire de l'utilisateur figeait tous les agents sans raison).
+                "mouse_shake" if !core.agents_active_within(std::time::Duration::from_secs(15)) => {
+                    tracing::info!("souris secouée ignorée : aucun agent n'agit sur le PC");
+                }
                 _ => {
                     core.emergency_stop(source);
                 }

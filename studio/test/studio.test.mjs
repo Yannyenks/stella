@@ -73,3 +73,33 @@ test('« violet » (pris pour un prénom par le filtre) devient « purple »', a
 test('nom de fichier lisible, sans accents ni caractères spéciaux', () => {
   assert.equal(imageFileName('Bureau à Douala, au coucher du soleil !', new Date('2026-12-14T18:30:00Z')), '2026-12-14-1830-bureau-a-douala-au-coucher-du-soleil.jpg');
 });
+
+test('classeur Excel sans Office : en-têtes, nombres, formules, relu après écriture', async () => {
+  const { createWorkbook, readWorkbook, outputPath } = await import('../bureautique.mjs');
+  const file = outputPath(dir, 'Amortissement véhicule', '.xlsx');
+  await createWorkbook(file, [
+    {
+      nom: 'Tableau',
+      lignes: [
+        ['Année', 'Dotation', 'Cumul', 'Valeur nette'],
+        [1, 3600000, 3600000, 14400000],
+        [2, 3600000, '=C2+B3', '=18000000-C3'],
+      ],
+    },
+  ]);
+  const [sheet] = await readWorkbook(file);
+  assert.equal(sheet.nom, 'Tableau');
+  assert.deepEqual(sheet.lignes[0], ['Année', 'Dotation', 'Cumul', 'Valeur nette']);
+  assert.equal(sheet.lignes[1][1], 3600000);
+  assert.equal(sheet.lignes[2][2], '=C2+B3');
+  assert.equal(fs.readFileSync(file).subarray(0, 2).toString(), 'PK', 'vrai fichier .xlsx');
+});
+
+test('document Word sans Office, et nom de fichier qui ne sort jamais du dossier', async () => {
+  const { createDocument, outputPath } = await import('../bureautique.mjs');
+  const file = outputPath(dir, 'Contrat de prestation', '.docx');
+  await createDocument(file, { titre: 'Contrat', sections: [{ titre: 'Article 1', paragraphes: ['Objet du contrat.'], tableau: [['Prestation', 'Prix'], ['Audit', '2 000 000']] }] });
+  assert.equal(fs.readFileSync(file).subarray(0, 2).toString(), 'PK');
+  const escaped = outputPath(dir, '../../Windows/system32/x', '.docx');
+  assert.ok(escaped.startsWith(dir), escaped);
+});

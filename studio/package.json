@@ -11,6 +11,8 @@
   "license": "UNLICENSED",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "docx": "^9.5.1",
+    "exceljs": "^4.4.0",
     "zod": "^4.6.7"
   }
 }
