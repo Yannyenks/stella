@@ -1,0 +1,6 @@
+# Voix de Stella (timbre de l'enregistrement de référence, OpenVoice V2) : installée en second, en
+# arrière-plan, après la voix rapide. PyTorch en version processeur (sans carte graphique).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.6.0
+librosa==0.11.0
+soundfile==0.14.0

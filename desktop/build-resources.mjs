@@ -161,6 +161,15 @@ step('voix rapide de STELLA (Piper, français, hors ligne)', () => {
   copy(voice, path.join(stage, 'runtime', 'piper'));
 });
 
+step('voix de Stella (convertisseur OpenVoice V2)', () => {
+  const ov = path.join(root, '.runtime', 'openvoice');
+  for (const f of ['converter/checkpoint.pth', 'converter/config.json', 'openvoice-main.zip']) {
+    if (!fs.existsSync(path.join(ov, f))) throw new Error(`voix de Stella absente (${f})`);
+  }
+  copy(path.join(ov, 'converter'), path.join(stage, 'runtime', 'openvoice', 'converter'));
+  fs.copyFileSync(path.join(ov, 'openvoice-main.zip'), path.join(stage, 'runtime', 'openvoice', 'openvoice-main.zip'));
+});
+
 // Contrôle final : aucun secret connu de la machine de développement dans le contenu préparé.
 step('contrôle des secrets', () => {
   // .env de la plateforme et clés confiées par l'utilisateur (~/.stella/cles.env).

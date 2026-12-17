@@ -1,7 +1,7 @@
 {
   "name": "stella-desktop",
   "productName": "STELLA",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "STELLA, le collaborateur IA de bureau d'Axe Holding",
   "author": "Axe Holding",
   "private": true,

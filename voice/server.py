@@ -69,8 +69,11 @@ def openvoice_available() -> bool:
     """Conversion de timbre (OpenVoice) : modèle présent et PyTorch installé."""
     if not (OPENVOICE_DIR / "checkpoint.pth").exists() or not REF.exists():
         return False
+    import importlib
     import importlib.util
 
+    # Paquets installés après le démarrage (installation en arrière-plan) : caches d'import vidés.
+    importlib.invalidate_caches()
     return all(importlib.util.find_spec(m) is not None for m in ("torch", "openvoice", "soundfile"))
 
 

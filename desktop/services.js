@@ -61,6 +61,7 @@ function layout({ packaged, resourcesPath, userData, devRoot }) {
       voicePython: path.join(rt, 'voice', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
       voiceDir: path.join(devRoot, 'voice'),
       piperModel: path.join(rt, 'piper', 'fr_FR-siwis-medium.onnx'),
+      openvoiceDir: path.join(rt, 'openvoice', 'converter'),
       data: rt,
       envFile: path.join(devRoot, 'platform', '.env'),
       logs: rt,
@@ -85,6 +86,8 @@ function layout({ packaged, resourcesPath, userData, devRoot }) {
     voiceDir: path.join(res, 'voice'),
     piperModel: path.join(res, 'runtime', 'piper', 'fr_FR-siwis-medium.onnx'),
     voiceCache: path.join(data, 'voix-cache'),
+    openvoiceDir: path.join(res, 'runtime', 'openvoice', 'converter'),
+    openvoiceZip: path.join(res, 'runtime', 'openvoice', 'openvoice-main.zip'),
     uv: path.join(res, 'runtime', 'uv', process.platform === 'win32' ? 'uv.exe' : 'uv'),
     data,
     envFile: path.join(data, 'stella.env'),
@@ -217,6 +220,37 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
     return voiceInstall;
   }
 
+  let cloneInstall = null;
+
+  /**
+   * Voix de Stella (OpenVoice) sur une installation : PyTorch et le convertisseur s'installent en
+   * arrière-plan après la voix rapide ; le serveur vocal les utilise dès qu'ils sont là.
+   */
+  function installClonedVoice() {
+    if (cloneInstall || !L.packaged || !L.openvoiceZip) return cloneInstall;
+    const marker = path.join(path.dirname(path.dirname(L.voicePython)), 'voix-clonee.ok');
+    const requirements = path.join(L.voiceDir, 'voix-clonee-requirements.txt');
+    if (fs.existsSync(marker) || !fs.existsSync(requirements) || !fs.existsSync(L.openvoiceZip)) return null;
+    const run = (args) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(L.uv, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+        let errors = '';
+        child.stderr.on('data', (d) => (errors = (errors + d).slice(-1500)));
+        child.on('error', reject);
+        child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(errors.trim().split('\n').pop() || `code ${code}`))));
+      });
+    cloneInstall = (async () => {
+      await run(['pip', 'install', '--python', L.voicePython, '--quiet', '-r', requirements]);
+      await run(['pip', 'install', '--python', L.voicePython, '--quiet', '--no-deps', L.openvoiceZip]);
+      fs.writeFileSync(marker, new Date().toISOString());
+    })()
+      .catch((error) => fs.appendFileSync(path.join(L.logs, 'voix.log'), `Voix de Stella non installée : ${error.message}\n`))
+      .finally(() => {
+        cloneInstall = null;
+      });
+    return cloneInstall;
+  }
+
   async function startVoice() {
     if (await portOpen(8890)) return;
     if (!fs.existsSync(L.voicePython)) {
@@ -227,7 +261,8 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
         .catch((error) => fs.appendFileSync(path.join(L.logs, 'voix.log'), `Installation de la voix impossible : ${error.message}\n`));
       return;
     }
-    const env = { PYTHONIOENCODING: 'utf-8', HF_HUB_DISABLE_SYMLINKS_WARNING: '1', STELLA_PIPER_MODEL: L.piperModel };
+    const env = { PYTHONIOENCODING: 'utf-8', HF_HUB_DISABLE_SYMLINKS_WARNING: '1', STELLA_PIPER_MODEL: L.piperModel, STELLA_OPENVOICE_DIR: L.openvoiceDir };
+    installClonedVoice();
     if (L.voiceCache) env.STELLA_VOICE_CACHE = L.voiceCache;
     launch('voix', L.voicePython, ['server.py'], { cwd: L.voiceDir, env });
   }

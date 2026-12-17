@@ -6,6 +6,9 @@ const { createServices } = require('./services');
 const { createOverlay } = require('./overlay');
 
 const URL = 'http://localhost:3080';
+/** Démarrage en arrière-plan (ouverture de session Windows) : services et icône, sans fenêtre. */
+const BACKGROUND = process.argv.includes('--arriere-plan');
+const LOGIN_ARGS = ['--arriere-plan'];
 const ICON = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 
 if (!app.requestSingleInstanceLock()) {
@@ -76,11 +79,17 @@ if (!app.requestSingleInstanceLock()) {
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: 'Ouvrir STELLA', click: showMain },
+        { label: 'Ouvrir dans le navigateur', click: () => shell.openExternal(URL) },
         { label: 'Mode contrôle', click: () => (showMain(), win.loadURL(`${URL}/controle`)) },
         // Lever l'arrêt d'urgence (Ctrl+Alt+Échap, souris secouée, « stop ») : les agents reprennent.
         { label: 'Reprendre les agents (lever l’arrêt d’urgence)', click: () => services.core()?.client?.resume().catch(() => undefined) },
         { type: 'separator' },
-        { label: 'Lancer au démarrage de l’ordinateur', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin, click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }) },
+        {
+          label: 'Démarrer STELLA avec Windows (en arrière-plan)',
+          type: 'checkbox',
+          checked: app.getLoginItemSettings({ args: LOGIN_ARGS }).openAtLogin,
+          click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked, args: LOGIN_ARGS }),
+        },
         { label: 'Ouvrir le dossier des journaux', click: () => shell.openPath(services.layout.logs) },
         { type: 'separator' },
         { label: 'Quitter STELLA', click: () => app.quit() },
@@ -96,6 +105,24 @@ if (!app.requestSingleInstanceLock()) {
     // (cache du service worker) ne doit jamais s'afficher après une mise à jour de STELLA.
     await session.defaultSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] }).catch(() => undefined);
     Menu.setApplicationMenu(null);
+    // Première utilisation : STELLA démarre avec Windows, en arrière-plan (accessible dans le
+    // navigateur sans ouvrir l'application). Désactivable depuis l'icône près de l'horloge.
+    const firstRun = path.join(app.getPath('userData'), 'demarrage-auto.ok');
+    if (!require('fs').existsSync(firstRun)) {
+      app.setLoginItemSettings({ openAtLogin: true, args: LOGIN_ARGS });
+      require('fs').writeFileSync(firstRun, new Date().toISOString());
+    }
+    if (BACKGROUND) {
+      createTray();
+      try {
+        await services.start();
+        if (services.core()) overlay = createOverlay(() => services.core()?.client ?? null);
+        tray?.setToolTip('STELLA — prête (ouvrir dans le navigateur : localhost:3080)');
+      } catch (error) {
+        tray?.setToolTip(`STELLA — démarrage impossible : ${error.message}`);
+      }
+      return;
+    }
     splash = new BrowserWindow({
       width: 460,
       height: 300,
