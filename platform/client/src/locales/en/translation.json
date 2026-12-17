@@ -4941,5 +4941,6 @@
   "com_ui_events_reply_failed_generic": "The answer was not posted back.",
   "com_ui_automations_filter_name": "Filter by name...",
   "com_ui_stella_control": "Mode contrôle",
-  "com_ui_stella_constellation": "Constellation"
+  "com_ui_stella_constellation": "Constellation",
+  "com_ui_stella_agents_metiers": "Business agents"
 }

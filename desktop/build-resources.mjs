@@ -142,6 +142,7 @@ step('outils de Stella (fichiers, terminal, navigateur, missions, documents, stu
   copy(path.join(root, 'mission-engine'), path.join(stage, 'mission-engine'), { excludeDirs: ['test'] });
   copy(path.join(root, 'document-index'), path.join(stage, 'document-index'), { excludeDirs: ['test'] });
   copy(path.join(root, 'studio'), path.join(stage, 'studio'), { excludeDirs: ['test'] });
+  copy(path.join(root, 'agents-metiers'), path.join(stage, 'agents-metiers'));
   copy(path.join(here, 'seed'), path.join(stage, 'seed'));
   copy(path.join(root, 'voice'), path.join(stage, 'voice'), { excludeDirs: ['cache', '__pycache__'], excludeFiles: ['essai*.wav', 'test-serveur.mp3', 'stella-complete.wav', 'essai.py'] });
 });

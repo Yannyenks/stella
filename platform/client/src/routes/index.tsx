@@ -78,6 +78,14 @@ const loadConstellation = () =>
   importWithRecovery(() => import('~/components/Stella/Constellation/MurEcrans')).then((m) => ({
     Component: m.default,
   }));
+const loadStellaAgents = () =>
+  importWithRecovery(() => import('~/components/Stella/Agents/AgentsPage')).then((m) => ({
+    Component: m.default,
+  }));
+const loadStellaAgentSpace = () =>
+  importWithRecovery(() => import('~/components/Stella/Agents/AgentSpace')).then((m) => ({
+    Component: m.default,
+  }));
 const loadStellaControl = () =>
   importWithRecovery(() => import('~/components/Stella/Control/ControlPage')).then((m) => ({
     Component: m.default,
@@ -251,6 +259,14 @@ export const router = createBrowserRouter(
                 {
                   path: 'constellation',
                   lazy: loadConstellation,
+                },
+                {
+                  path: 'agents-metiers',
+                  lazy: loadStellaAgents,
+                },
+                {
+                  path: 'agents-metiers/:slug',
+                  lazy: loadStellaAgentSpace,
                 },
                 {
                   path: 'skills/new',

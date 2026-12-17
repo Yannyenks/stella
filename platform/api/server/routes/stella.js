@@ -211,6 +211,38 @@ async function brainState(req) {
   };
 }
 
+/** Agents métiers : catalogue pour la page Agents (tous les utilisateurs). */
+router.get('/agents-metiers', (req, res) => {
+  try {
+    res.json(require('~/server/services/stellaAgents').publicCatalogue());
+  } catch (error) {
+    logger.error('[STELLA] catalogue des agents métiers illisible', error);
+    res.status(500).json({ error: 'Catalogue des agents indisponible.' });
+  }
+});
+
+/**
+ * Ouvre un logiciel de travail d'un agent métier sur ce PC. Seuls les logiciels déclarés dans le
+ * catalogue pour cet agent peuvent être lancés ; réservé à l'administrateur du poste.
+ */
+router.post('/agents-metiers/:slug/ouvrir', hostOnly, (req, res) => {
+  const entry = require('~/server/services/stellaAgents').findEntry(String(req.params.slug));
+  const logiciel = entry?.logiciels?.find((l) => l.ouvrir === req.body?.ouvrir);
+  if (!entry || !logiciel) {
+    return res.status(404).json({ error: 'Logiciel inconnu pour cet agent.' });
+  }
+  try {
+    const { spawn } = require('child_process');
+    const child = spawn('cmd.exe', ['/d', '/c', 'start', '""', logiciel.ouvrir], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', (error) => logger.warn(`[STELLA] ${logiciel.nom} non ouvert : ${error.message}`));
+    child.unref();
+    logger.info(`[STELLA] ${entry.nom} : ${logiciel.nom} ouvert par ${req.user.id}`);
+    res.json({ ouvert: logiciel.nom });
+  } catch (error) {
+    res.status(500).json({ error: `${logiciel.nom} n'a pas pu être ouvert : ${error.message}` });
+  }
+});
+
 router.get('/brain', async (req, res) => {
   try {
     res.json(await brainState(req));

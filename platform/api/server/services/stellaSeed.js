@@ -113,7 +113,15 @@ function startStellaSeed() {
     try {
       const { getAppConfig } = require('~/server/services/Config');
       const config = await getAppConfig({ baseOnly: true });
-      await ensureStellaTools(new Set(Object.keys(config?.mcpConfig ?? config?.mcpServers ?? {})));
+      const servers = new Set(Object.keys(config?.mcpConfig ?? config?.mcpServers ?? {}));
+      await ensureStellaTools(servers);
+      // Agents métiers : créés ou mis à jour, partagés, et confiés à Stella pour la délégation.
+      const { syncBusinessAgents } = require('~/server/services/stellaAgents');
+      const sync = async () => {
+        const result = await syncBusinessAgents({ configuredServers: servers, db, grantPermission });
+        if (result.waiting) setTimeout(() => sync().catch(() => undefined), 60_000).unref();
+      };
+      await sync();
     } catch (error) {
       logger.warn(`[STELLA] mise à niveau des outils de l'agent : ${error.message}`);
     }

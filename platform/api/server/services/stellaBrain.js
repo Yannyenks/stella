@@ -192,12 +192,15 @@ function brainOptions(modelsConfig) {
 async function applyBrain(req, agent, deps = { getBrain }) {
   if (!agent || !req?.user?.id) return agent;
   try {
-    if (!stellaAgentIds(req.config).has(agent.id)) return agent;
-    const chosen = await deps.getBrain(req.user.id);
+    // Agents métiers : leur propre modèle (selon leur niveau), avec la relève et la vraie fenêtre ;
+    // le cerveau choisi pour Stella ne s'applique pas à eux.
+    const business = typeof agent.id === 'string' && agent.id.startsWith('agent_metier_');
+    if (!business && !stellaAgentIds(req.config).has(agent.id)) return agent;
+    const chosen = business ? null : await deps.getBrain(req.user.id);
     // Routage par difficulté : une demande simple va au modèle rapide (s'il est disponible).
     const level = difficulty({ text: req.body?.text, files: req.body?.files });
     // Modèle rapide : celui de l'utilisateur, sinon celui de la plateforme (Qwen 4 via NVIDIA).
-    const rapide = chosen?.rapide ?? platformFast();
+    const rapide = business ? null : (chosen?.rapide ?? platformFast());
     const fast = level === 'simple' && rapide && isUp(rapide) ? rapide : null;
     const brain = fast ?? pick(chainFor(chosen, { endpoint: agent.provider, model: agent.model }));
     if (!brain) return agent;

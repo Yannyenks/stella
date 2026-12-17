@@ -4,6 +4,7 @@ import { MCPIcon, OpenAIMinimalIcon } from '@librechat/client';
 import {
   Bot,
   MonitorPlay,
+  Briefcase,
   Sparkles,
   Brain,
   Bookmark,
@@ -165,6 +166,16 @@ export default function useSideNavLinks({
       id: 'stella-control',
       navigates: true,
       onClick: () => navigate('/controle'),
+    });
+
+    // STELLA : agents métiers, un spécialiste senior par domaine.
+    links.push({
+      title: 'com_ui_stella_agents_metiers',
+      label: '',
+      icon: Briefcase,
+      id: 'stella-agents-metiers',
+      navigates: true,
+      onClick: () => navigate('/agents-metiers'),
     });
 
     // STELLA Constellation : mur d'écrans des agents au travail.
