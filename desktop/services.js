@@ -238,6 +238,9 @@ function createServices({ packaged, resourcesPath, userData, devRoot, onStatus =
     // Clés confiées par l'utilisateur (NVIDIA par domaine…) : hors du dépôt et des installateurs,
     // dans ~/.stella/cles.env ; la configuration de STELLA garde la priorité.
     const env = { ...readEnv(keysFile()), ...readEnv(L.envFile), NODE_ENV: 'production', STELLA_DESKTOP: '1' };
+    // Agents en parallèle : jusqu'à 10 réponses simultanées par utilisateur (2 par défaut dans la
+    // plateforme, ce qui refusait une 3e tâche tant que les autres finissaient).
+    env.CONCURRENT_MESSAGE_MAX = process.env.STELLA_MESSAGES_SIMULTANES || env.STELLA_MESSAGES_SIMULTANES || '10';
     if (L.packaged) {
       env.CONFIG_PATH = writeConfig(L);
       env.STELLA_SEED_AGENTS = path.join(L.root, 'seed', 'agents.json');
