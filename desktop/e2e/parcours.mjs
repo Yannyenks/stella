@@ -98,17 +98,21 @@ if (VOICE_WAV) {
     const stt = page.waitForResponse((r) => r.url().includes('/speech/stt') && r.request().method() === 'POST', { timeout: 60_000 });
     tts.catch(() => undefined);
     stt.catch(() => undefined);
+    const clicked = Date.now();
     await page.getByRole('button', { name: /Parler à Stella/i }).click();
     await page.locator('.stv-panel').waitFor({ timeout: 10_000 });
     await shot('3-orbe-ecoute');
     const sttResponse = await stt;
+    const heardAt = Date.now();
     const heard = (await sttResponse.json().catch(() => ({}))).text;
     if (!heard) throw new Error(`transcription vide (statut ${sttResponse.status()})`);
     await waitReply(/\b144\b/, 180_000);
     const ttsResponse = await tts;
+    const firstVoiceAt = (await ttsResponse.finished().then(() => Date.now()));
     if (ttsResponse.status() !== 200) throw new Error(`voix de Stella : statut ${ttsResponse.status()}`);
+    const timing = `transcription ${((heardAt - clicked) / 1000).toFixed(1)} s après le clic, première phrase parlée ${((firstVoiceAt - heardAt) / 1000).toFixed(1)} s après`;
     await shot('4-reponse-vocale');
-    return `entendu « ${heard} », réponse 144, parole ${ttsResponse.status()}`;
+    return `entendu « ${heard} », réponse 144 ; ${timing}`;
   });
 }
 

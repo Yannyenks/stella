@@ -17,7 +17,7 @@ persistence:
 # STELLA ouvre directement sur son agent principal (outils + planification + vérification).
 modelSpecs:
   prioritize: true
-  addedEndpoints: ['agents', 'anthropic', 'Ollama', 'NVIDIA', 'NVIDIA-reserve', 'OpenRouter', 'DeepSeek', 'Mistral']
+  addedEndpoints: ['agents', 'anthropic', 'Ollama', 'NVIDIA', 'NVIDIA-rapide', 'NVIDIA-reserve', 'OpenRouter', 'DeepSeek', 'Mistral']
   list:
     - name: 'stella'
       label: 'STELLA'
@@ -265,6 +265,21 @@ endpoints:
       titleConvo: true
       titleModel: 'current_model'
       modelDisplayLabel: 'NVIDIA'
+
+    # NVIDIA · rapide : mêmes modèles, sans la phase de réflexion (réponse ~2× plus rapide).
+    # Sert aux demandes simples et à la conversation vocale.
+    - name: 'NVIDIA-rapide'
+      apiKey: '${NVIDIA_KEY_RAISONNEMENT}'
+      baseURL: 'https://integrate.api.nvidia.com/v1'
+      models:
+        default: ['qwen/qwen4-35b-a3b', 'nvidia/nemotron-3.5-lightning-30b-a3b']
+        fetch: false
+      addParams:
+        chat_template_kwargs:
+          enable_thinking: false
+      titleConvo: true
+      titleModel: 'current_model'
+      modelDisplayLabel: 'NVIDIA · rapide'
 
     # NVIDIA · réserve : seconde clé (domaine « raisonnement_2 »). Rangée en relève dans le panneau
     # Cerveau, elle prend le relais quand la première clé est saturée ou refusée.

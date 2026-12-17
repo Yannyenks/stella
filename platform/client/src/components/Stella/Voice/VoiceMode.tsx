@@ -15,7 +15,7 @@ const LABELS: Record<Phase, string> = {
 };
 
 /** Silence qui marque la fin d'une phrase, et limites d'une prise de parole. */
-const END_SILENCE_MS = 1100;
+const END_SILENCE_MS = 750;
 const MAX_TURN_MS = 30_000;
 const NO_SPEECH_MS = 12_000;
 
@@ -100,47 +100,72 @@ export default function VoiceMode() {
     setPhase('erreur');
   }, []);
 
-  /** Lit la réponse à voix haute, puis rend la parole. */
   /**
-   * Lit la réponse phrase par phrase : la première est prononcée dès qu'elle est prête, les
-   * suivantes sont préparées pendant que Stella parle. Toucher l'orbe interrompt la lecture.
+   * Lecture au fil de la réponse : chaque phrase terminée est envoyée à la voix dès qu'elle est
+   * écrite (la voix prépare les suivantes pendant que Stella parle), sans attendre la fin de la
+   * réponse. Quand tout est dit, Stella écoute de nouveau. Toucher l'orbe interrompt tout.
    */
-  const speak = useCallback(async (text: string) => {
-    if (!active.current) return;
-    const turn = ++speakTurn.current;
-    const spoken = text.replace(/```[\s\S]*?```/g, ' (code affiché à l’écran) ').slice(0, 4000);
-    const chunks = toChunks(spoken);
-    if (!chunks.length) return listenRef.current();
-    setPhase('parole');
-    const synth = (chunk: string) => {
-      const form = new FormData();
-      form.append('input', chunk);
-      form.append('voice', 'stella');
-      return dataService.textToSpeech(form);
-    };
+  const queue = useRef<Promise<ArrayBuffer | null>[]>([]);
+  const consumed = useRef(0);
+  const playing = useRef(false);
+  const replyDone = useRef(false);
+
+  const synth = (chunk: string) => {
+    const form = new FormData();
+    form.append('input', chunk);
+    form.append('voice', 'stella');
+    return dataService.textToSpeech(form).catch(() => null);
+  };
+
+  const pump = useCallback(async () => {
+    const turn = speakTurn.current;
     const still = () => active.current && speakTurn.current === turn;
-    try {
-      let next = synth(chunks[0]);
-      for (let i = 0; i < chunks.length; i++) {
-        const data = await next;
-        if (!still()) return;
-        if (i + 1 < chunks.length) next = synth(chunks[i + 1]);
-        await new Promise<void>((resolve) => {
-          const player = new Audio(URL.createObjectURL(new Blob([data], { type: 'audio/mpeg' })));
-          audio.current = player;
-          player.onended = () => resolve();
-          player.onerror = () => resolve();
-          player.onpause = () => resolve();
-          player.play().catch(() => resolve());
-        });
-        stopAudio();
-        if (!still()) return;
-      }
-    } catch {
-      // Voix indisponible : la réponse reste lisible à l'écran, la conversation continue.
+    if (playing.current) return;
+    if (!queue.current.length) {
+      if (replyDone.current && still()) listenRef.current();
+      return;
     }
-    if (still()) listenRef.current();
+    playing.current = true;
+    setPhase('parole');
+    const data = await queue.current.shift();
+    if (data && still()) {
+      await new Promise<void>((resolve) => {
+        const player = new Audio(URL.createObjectURL(new Blob([data], { type: 'audio/mpeg' })));
+        audio.current = player;
+        player.onended = () => resolve();
+        player.onerror = () => resolve();
+        player.onpause = () => resolve();
+        player.play().catch(() => resolve());
+      });
+      stopAudio();
+    }
+    playing.current = false;
+    if (still()) pump();
   }, []);
+
+  /** Envoie à la voix les phrases terminées de la réponse ; `final` : tout le reste aussi. */
+  const feed = useCallback(
+    (text: string, final: boolean) => {
+      if (!active.current) return;
+      let fresh = text.slice(consumed.current);
+      // Bloc de code ouvert : rien n'est lu au-delà ; un bloc fermé est remplacé par une mention.
+      const fence = fresh.lastIndexOf('```');
+      if (!final && (fresh.match(/```/g)?.length ?? 0) % 2 === 1) fresh = fresh.slice(0, fence);
+      let cut = fresh.length;
+      if (!final) {
+        const ends = [...fresh.matchAll(/[.!?…:](["»”)]?)(\s|$)/g)];
+        const last = ends.at(-1);
+        cut = last ? last.index + last[0].length : 0;
+        if (cut === 0) return;
+      }
+      consumed.current += cut;
+      const spoken = fresh.slice(0, cut).replace(/```[\s\S]*?```/g, ' (code affiché à l’écran) ');
+      for (const chunk of toChunks(spoken)) queue.current.push(synth(chunk));
+      if (final) replyDone.current = true;
+      pump();
+    },
+    [pump],
+  );
 
   /** Écoute une phrase : s'arrête après un court silence, transcrit, envoie. */
   const listen = useCallback(async () => {
@@ -206,6 +231,11 @@ export default function VoiceMode() {
         if (!said) return listenRef.current();
         setHeard(said);
         setPhase('reflexion');
+        // Nouvelle réponse : la lecture repart de zéro.
+        speakTurn.current++;
+        queue.current = [];
+        consumed.current = 0;
+        replyDone.current = false;
         waitingReply.current = true;
         sawSubmitting.current = false;
         ask({ text: said });
@@ -217,19 +247,27 @@ export default function VoiceMode() {
   }, [ask, fail]);
   listenRef.current = listen;
 
-  // Fin de la réponse : elle est lue à voix haute.
-  useEffect(() => {
-    if (!waitingReply.current) return;
-    if (isSubmitting) {
-      sawSubmitting.current = true;
-      return;
-    }
-    if (!sawSubmitting.current) return;
-    waitingReply.current = false;
+  /** Dernière réponse de Stella (texte affiché), pendant qu'elle s'écrit ou une fois finie. */
+  const latestReply = useCallback(() => {
     const messages = getMessages() ?? [];
     const last = [...messages].reverse().find((m) => !m.isCreatedByUser);
-    speak(replyText(last as { text?: string; content?: unknown[] }));
-  }, [isSubmitting, getMessages, speak]);
+    return replyText(last as { text?: string; content?: unknown[] });
+  }, [getMessages]);
+
+  // Pendant l'écriture : les phrases terminées partent à la voix toutes les 250 ms.
+  useEffect(() => {
+    if (!open || !isSubmitting || !waitingReply.current) return;
+    sawSubmitting.current = true;
+    const timer = window.setInterval(() => feed(latestReply(), false), 250);
+    return () => window.clearInterval(timer);
+  }, [open, isSubmitting, feed, latestReply]);
+
+  // Fin de la réponse : le reste est lu, puis Stella écoute de nouveau.
+  useEffect(() => {
+    if (!waitingReply.current || isSubmitting || !sawSubmitting.current) return;
+    waitingReply.current = false;
+    feed(latestReply(), true);
+  }, [isSubmitting, feed, latestReply]);
 
   useEffect(() => {
     if (!open) return;
@@ -251,6 +289,8 @@ export default function VoiceMode() {
   const onOrb = () => {
     if (phase === 'parole') {
       speakTurn.current++;
+      queue.current = [];
+      waitingReply.current = false;
       stopAudio();
       return listen();
     }

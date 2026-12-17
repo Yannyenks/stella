@@ -108,7 +108,7 @@ function platformFast(env = process.env) {
     const s = env.STELLA_RAPIDE.trim();
     return s.includes(':') ? { endpoint: s.slice(0, s.indexOf(':')), model: s.slice(s.indexOf(':') + 1) } : null;
   }
-  return env.NVIDIA_KEY_RAISONNEMENT ? { endpoint: 'NVIDIA', model: 'qwen/qwen4-35b-a3b' } : null;
+  return env.NVIDIA_KEY_RAISONNEMENT ? { endpoint: 'NVIDIA-rapide', model: 'qwen/qwen4-35b-a3b' } : null;
 }
 
 function chainFor(brain, agentDefault, extra = platformFallbacks()) {

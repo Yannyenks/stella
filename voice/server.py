@@ -352,7 +352,13 @@ async def transcriptions(file: UploadFile = File(...), language: str = Form("fr"
         started = time.time()
         with _listen_lock:
             segments, _ = stt().transcribe(
-                path, language=(language or "fr")[:2], vad_filter=True, beam_size=1, initial_prompt=VOCABULARY
+                path,
+                language=(language or "fr")[:2],
+                vad_filter=True,
+                beam_size=1,
+                initial_prompt=VOCABULARY,
+                without_timestamps=True,
+                condition_on_previous_text=False,
             )
             text = " ".join(s.text.strip() for s in segments).strip()
         print(f"[voix] écoute : {len(text)} caractères en {time.time() - started:.2f} s", flush=True)
@@ -365,5 +371,12 @@ if __name__ == "__main__":
     import uvicorn
 
     if os.environ.get("STELLA_VOICE_PRELOAD", "true") == "true":
-        threading.Thread(target=lambda: (engine(choose_engine()), stt()), daemon=True).start()
+        def preload():
+            # Modèles chargés et « chauffés » : le premier échange est aussi rapide que les suivants.
+            tts = engine(choose_engine())
+            tts.pcm("Bonjour.")
+            stt()
+            print("[voix] parole et écoute prêtes", flush=True)
+
+        threading.Thread(target=preload, daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("STELLA_VOICE_PORT", 8890)))
