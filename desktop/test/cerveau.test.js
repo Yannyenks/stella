@@ -88,7 +88,7 @@ test('agent STELLA : le modèle principal remplace son modèle, les autres agent
   assert.equal(swapped.provider, 'Ollama');
   assert.equal(swapped.model, 'qwen2.5-stella:3b');
   assert.deepEqual(swapped.tools, ['bureau'], 'mêmes outils');
-  assert.deepEqual(swapped.model_parameters, { temperature: 0.4, model: 'qwen2.5-stella:3b' }, 'réglages Anthropic non transmis');
+  assert.deepEqual(swapped.model_parameters, { temperature: 0.4, model: 'qwen2.5-stella:3b', maxContextTokens: 32768 }, 'réglages Anthropic non transmis, fenêtre réelle du modèle');
   assert.equal(stella.model, 'claude-opus-5-5', 'agent d’origine non modifié');
   const other = { id: 'agent_autre', provider: 'anthropic', model: 'claude-opus-5-5' };
   assert.equal(await applyBrain(req, other, { getBrain }), other);

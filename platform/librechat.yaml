@@ -316,12 +316,15 @@ endpoints:
 # Écoute : Whisper, sur la machine. Aucun service extérieur.
 speech:
   tts:
+    # Serveur vocal local de STELLA : seule adresse locale autorisée (protection contre les requêtes forgées).
+    allowedAddresses: ['127.0.0.1:8890']
     openai:
       url: 'http://127.0.0.1:8890/v1/audio/speech'
       apiKey: 'local'
-      model: 'chatterbox-fr'
+      model: 'stella-voix'
       voices: ['stella']
   stt:
+    allowedAddresses: ['127.0.0.1:8890']
     openai:
       url: 'http://127.0.0.1:8890/v1/audio/transcriptions'
       apiKey: 'local'

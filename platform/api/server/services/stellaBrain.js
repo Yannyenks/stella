@@ -32,6 +32,26 @@ const StellaBrain = mongoose.models.StellaBrain || mongoose.model('StellaBrain',
 
 const MAX_FALLBACKS = 3;
 
+/** Fournisseurs intégrés : la plateforme connaît leurs fenêtres et leurs réglages propres. */
+const NATIVE_PROVIDERS = new Set(['anthropic', 'openAI', 'azureOpenAI', 'google', 'bedrock']);
+
+/** Fenêtre de contexte (jetons) des modèles que la plateforme ne connaît pas. */
+const CONTEXT_WINDOWS = [
+  [/qwen2\.5-stella/i, 32_768],
+  [/qwen4|qwen3/i, 262_144],
+  [/nemotron/i, 131_072],
+  [/kimi/i, 262_144],
+  [/mistral-large/i, 131_072],
+  [/glm/i, 131_072],
+  [/deepseek/i, 131_072],
+];
+function contextWindowOf({ endpoint, model }) {
+  const known = CONTEXT_WINDOWS.find(([re]) => re.test(model));
+  if (known) return known[1];
+  // Modèle local inconnu : fenêtre prudente ; modèle distant inconnu : fenêtre courante des modèles récents.
+  return /ollama/i.test(endpoint) ? 32_768 : 128_000;
+}
+
 /** Modèles mis de côté après un échec : clé « fournisseur/modèle » → { jusqu'à, motif }. */
 const down = new Map();
 const idOf = (b) => `${b.endpoint}/${b.model}`;
@@ -80,6 +100,15 @@ function platformFallbacks(env = process.env) {
   if (env.NVIDIA_KEY_RAISONNEMENT_2) out.push({ endpoint: 'NVIDIA-reserve', model: 'qwen/qwen4-35b-a3b' });
   out.push({ endpoint: 'Ollama', model: 'qwen2.5-stella:3b' });
   return out;
+}
+
+/** Modèle rapide de la plateforme pour les demandes simples (STELLA_RAPIDE=« Fournisseur:modèle », vide pour aucun). */
+function platformFast(env = process.env) {
+  if (env.STELLA_RAPIDE != null) {
+    const s = env.STELLA_RAPIDE.trim();
+    return s.includes(':') ? { endpoint: s.slice(0, s.indexOf(':')), model: s.slice(s.indexOf(':') + 1) } : null;
+  }
+  return env.NVIDIA_KEY_RAISONNEMENT ? { endpoint: 'NVIDIA', model: 'qwen/qwen4-35b-a3b' } : null;
 }
 
 function chainFor(brain, agentDefault, extra = platformFallbacks()) {
@@ -167,15 +196,22 @@ async function applyBrain(req, agent, deps = { getBrain }) {
     const chosen = await deps.getBrain(req.user.id);
     // Routage par difficulté : une demande simple va au modèle rapide (s'il est disponible).
     const level = difficulty({ text: req.body?.text, files: req.body?.files });
-    const fast = level === 'simple' && chosen?.rapide && isUp(chosen.rapide) ? chosen.rapide : null;
+    // Modèle rapide : celui de l'utilisateur, sinon celui de la plateforme (Qwen 4 via NVIDIA).
+    const rapide = chosen?.rapide ?? platformFast();
+    const fast = level === 'simple' && rapide && isUp(rapide) ? rapide : null;
     const brain = fast ?? pick(chainFor(chosen, { endpoint: agent.provider, model: agent.model }));
-    if (!brain || (brain.endpoint === agent.provider && brain.model === agent.model)) {
-      return brain ? { ...agent, stellaBrain: brain, stellaLevel: level } : agent;
-    }
+    if (!brain) return agent;
     const sameProvider = brain.endpoint === agent.provider;
     const params = sameProvider ? { ...(agent.model_parameters ?? {}) } : {};
     if (!sameProvider && agent.model_parameters?.temperature != null) params.temperature = agent.model_parameters.temperature;
+    // Réglages propres à certains fournisseurs (recherche web intégrée) : jamais envoyés aux autres.
+    if (!NATIVE_PROVIDERS.has(brain.endpoint)) delete params.web_search;
     params.model = brain.model;
+    // Fenêtre réelle du modèle (y compris quand le modèle vient de l'agent lui-même) : sans elle,
+    // la plateforme suppose 32 000 jetons pour un modèle qu'elle ne connaît pas, et les instructions
+    // + outils de Stella ne laissent plus de place au message.
+    if (params.maxContextTokens == null && !NATIVE_PROVIDERS.has(brain.endpoint)) params.maxContextTokens = contextWindowOf(brain);
+    logger.info(`[STELLA] cerveau : ${brain.endpoint} / ${brain.model} (demande ${level}, fenêtre ${params.maxContextTokens})`);
     return { ...agent, provider: brain.endpoint, model: brain.model, model_parameters: params, stellaBrain: brain, stellaLevel: level };
   } catch (error) {
     logger.warn(`[STELLA] cerveau non appliqué, modèle de l'agent conservé : ${error.message}`);
@@ -199,6 +235,8 @@ module.exports = {
   brainOptions,
   stellaAgentIds,
   chainFor,
+  platformFast,
+  contextWindowOf,
   platformFallbacks,
   pick,
   healthOf,

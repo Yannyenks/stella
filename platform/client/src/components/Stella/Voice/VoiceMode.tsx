@@ -127,7 +127,9 @@ export default function VoiceMode() {
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
 
     const started = Date.now();
-    let noise = 0.01;
+    // Plancher de bruit : suit le niveau le plus bas (descend aussitôt, remonte lentement). On peut
+    // donc parler dès la première seconde : la voix n'est jamais apprise comme du bruit de fond.
+    let noise = 0.004;
     let spoke = false;
     let lastVoice = 0;
     const timer = window.setInterval(() => {
@@ -135,9 +137,8 @@ export default function VoiceMode() {
       const rms = Math.sqrt(samples.reduce((s, v) => s + v * v, 0) / samples.length);
       setLevel(Math.min(1, rms * 12));
       const now = Date.now();
-      // Bruit de fond appris pendant la première demi-seconde, puis seuil au-dessus.
-      if (now - started < 500) noise = Math.max(noise, rms);
-      else if (rms > Math.max(0.02, noise * 2.5)) {
+      noise = rms < noise ? rms : noise * 0.995 + rms * 0.005;
+      if (rms > Math.max(0.015, noise * 3)) {
         spoke = true;
         lastVoice = now;
       }

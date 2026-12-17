@@ -6,9 +6,10 @@
   height: 2.25rem;
   padding: 0 0.85rem;
   border-radius: 999px;
-  border: 1px solid rgba(167, 139, 250, 0.45);
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.35), rgba(91, 33, 182, 0.25));
-  color: #f5f3ff;
+  border: 1px solid transparent;
+  background: linear-gradient(135deg, #8b5cf6, #6d28d9 60%, #4c1d95);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(109, 40, 217, 0.35);
   font-size: 0.8125rem;
   font-weight: 600;
   white-space: nowrap;

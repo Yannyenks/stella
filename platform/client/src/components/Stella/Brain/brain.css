@@ -9,9 +9,9 @@
   height: 2.25rem;
   padding: 0 0.8rem 0 0.65rem;
   border-radius: 999px;
-  border: 1px solid rgba(167, 139, 250, 0.35);
-  background: linear-gradient(135deg, rgba(124, 58, 237, 0.16), rgba(76, 29, 149, 0.08));
-  color: var(--text-primary, #ede9fe);
+  border: 1px solid rgba(124, 58, 237, 0.3);
+  background: linear-gradient(135deg, #f5f3ff, #ede9fe);
+  color: #2e1065;
   font-size: 0.8125rem;
   white-space: nowrap;
   cursor: pointer;
@@ -50,9 +50,21 @@
   font-size: 0.6875rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(196, 181, 253, 0.85);
+  color: #6d28d9;
+}
+/* Thème sombre : verre violet lumineux. */
+.dark .stb-brain {
+  border-color: rgba(167, 139, 250, 0.35);
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.22), rgba(76, 29, 149, 0.12));
+  color: #ede9fe;
+}
+.dark .stb-label {
+  color: rgba(196, 181, 253, 0.9);
 }
 .stb-brain.is-relay .stb-label {
+  color: #b45309;
+}
+.dark .stb-brain.is-relay .stb-label {
   color: #fcd34d;
 }
 .stb-value {
