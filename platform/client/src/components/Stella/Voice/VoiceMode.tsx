@@ -19,6 +19,27 @@ const END_SILENCE_MS = 1100;
 const MAX_TURN_MS = 30_000;
 const NO_SPEECH_MS = 12_000;
 
+/**
+ * Morceaux à prononcer : la première phrase seule (pour parler au plus vite), puis des groupes de
+ * phrases d'environ 220 caractères. Le Markdown est retiré.
+ */
+function toChunks(text: string): string[] {
+  const clean = text
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[*_#>`|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const sentences = clean.match(/[^.!?…]+[.!?…]+["»”)]?|[^.!?…]+$/g)?.map((s) => s.trim()).filter(Boolean) ?? [];
+  const chunks: string[] = [];
+  for (const sentence of sentences) {
+    const last = chunks.length - 1;
+    if (chunks.length > 1 && chunks[last].length + sentence.length < 220) chunks[last] = `${chunks[last]} ${sentence}`;
+    else chunks.push(sentence);
+  }
+  return chunks;
+}
+
 /** Texte affiché d'une réponse : champ texte, ou morceaux de contenu de type texte. */
 function replyText(message: { text?: string; content?: unknown[] } | undefined): string {
   if (!message) return '';
@@ -53,6 +74,8 @@ export default function VoiceMode() {
   const waitingReply = useRef(false);
   const sawSubmitting = useRef(false);
   const listenRef = useRef<() => void>(() => undefined);
+  /** Numéro de la lecture en cours : une interruption l'invalide. */
+  const speakTurn = useRef(0);
 
   const stopAudio = () => {
     audio.current?.pause();
@@ -78,32 +101,46 @@ export default function VoiceMode() {
   }, []);
 
   /** Lit la réponse à voix haute, puis rend la parole. */
-  const speak = useCallback(
-    async (text: string) => {
-      if (!active.current) return;
-      const spoken = text.replace(/```[\s\S]*?```/g, ' (code affiché à l’écran) ').slice(0, 4000);
-      if (!spoken.trim()) return listenRef.current();
-      setPhase('parole');
-      try {
-        const form = new FormData();
-        form.append('input', spoken);
-        form.append('voice', 'stella');
-        const data = await dataService.textToSpeech(form);
-        if (!active.current) return;
-        const player = new Audio(URL.createObjectURL(new Blob([data], { type: 'audio/mpeg' })));
-        audio.current = player;
-        player.onended = () => {
-          stopAudio();
-          if (active.current) listenRef.current();
-        };
-        await player.play();
-      } catch {
-        // Voix indisponible : la réponse reste lisible à l'écran, la conversation continue.
-        if (active.current) listenRef.current();
+  /**
+   * Lit la réponse phrase par phrase : la première est prononcée dès qu'elle est prête, les
+   * suivantes sont préparées pendant que Stella parle. Toucher l'orbe interrompt la lecture.
+   */
+  const speak = useCallback(async (text: string) => {
+    if (!active.current) return;
+    const turn = ++speakTurn.current;
+    const spoken = text.replace(/```[\s\S]*?```/g, ' (code affiché à l’écran) ').slice(0, 4000);
+    const chunks = toChunks(spoken);
+    if (!chunks.length) return listenRef.current();
+    setPhase('parole');
+    const synth = (chunk: string) => {
+      const form = new FormData();
+      form.append('input', chunk);
+      form.append('voice', 'stella');
+      return dataService.textToSpeech(form);
+    };
+    const still = () => active.current && speakTurn.current === turn;
+    try {
+      let next = synth(chunks[0]);
+      for (let i = 0; i < chunks.length; i++) {
+        const data = await next;
+        if (!still()) return;
+        if (i + 1 < chunks.length) next = synth(chunks[i + 1]);
+        await new Promise<void>((resolve) => {
+          const player = new Audio(URL.createObjectURL(new Blob([data], { type: 'audio/mpeg' })));
+          audio.current = player;
+          player.onended = () => resolve();
+          player.onerror = () => resolve();
+          player.onpause = () => resolve();
+          player.play().catch(() => resolve());
+        });
+        stopAudio();
+        if (!still()) return;
       }
-    },
-    [],
-  );
+    } catch {
+      // Voix indisponible : la réponse reste lisible à l'écran, la conversation continue.
+    }
+    if (still()) listenRef.current();
+  }, []);
 
   /** Écoute une phrase : s'arrête après un court silence, transcrit, envoie. */
   const listen = useCallback(async () => {
@@ -213,6 +250,7 @@ export default function VoiceMode() {
   /** L'orbe : écouter, ou interrompre Stella pour reprendre la parole. */
   const onOrb = () => {
     if (phase === 'parole') {
+      speakTurn.current++;
       stopAudio();
       return listen();
     }

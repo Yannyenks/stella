@@ -37,6 +37,8 @@ PIPER_MODEL = Path(
     os.environ.get("STELLA_PIPER_MODEL", HERE.parent / ".runtime" / "piper" / "fr_FR-siwis-medium.onnx")
 )
 THREADS = int(os.environ.get("STELLA_VOICE_THREADS", os.cpu_count() or 4))
+# Conversion de timbre (OpenVoice V2) : config.json et checkpoint.pth du convertisseur.
+OPENVOICE_DIR = Path(os.environ.get("STELLA_OPENVOICE_DIR", HERE.parent / ".runtime" / "openvoice" / "converter"))
 # Vocabulaire soufflé à l'écoute : noms propres et termes du marché que Whisper écorcherait.
 VOCABULARY = os.environ.get(
     "STELLA_VOICE_VOCABULARY",
@@ -63,14 +65,31 @@ def has_cuda() -> bool:
         return False
 
 
+def openvoice_available() -> bool:
+    """Conversion de timbre (OpenVoice) : modèle présent et PyTorch installé."""
+    if not (OPENVOICE_DIR / "checkpoint.pth").exists() or not REF.exists():
+        return False
+    import importlib.util
+
+    return all(importlib.util.find_spec(m) is not None for m in ("torch", "openvoice", "soundfile"))
+
+
 def choose_engine(requested: str | None = None) -> str:
-    """Moteur de parole : celui demandé s'il est disponible, sinon le plus fluide pour la machine."""
+    """
+    Moteur de parole : celui demandé s'il est disponible, sinon le plus fidèle à la voix de Stella
+    qui reste fluide sur la machine : Chatterbox avec une carte graphique, sinon Piper converti au
+    timbre de Stella (OpenVoice), sinon Piper seul.
+    """
     wanted = (requested or os.environ.get("STELLA_VOICE_ENGINE", "auto")).lower()
-    if wanted in ("clonee", "rapide"):
-        if wanted == "clonee" and not REF.exists():
-            return "rapide"
-        return wanted
-    return "clonee" if REF.exists() and has_cuda() else "rapide"
+    if wanted == "rapide":
+        return "rapide"
+    if wanted == "clonee":
+        return "clonee" if REF.exists() else "rapide"
+    if wanted == "stella":
+        return "stella" if openvoice_available() else "rapide"
+    if REF.exists() and has_cuda():
+        return "clonee"
+    return "stella" if openvoice_available() else "rapide"
 
 
 class PiperEngine:
@@ -116,9 +135,81 @@ class ChatterboxEngine:
         return (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
 
 
+class StellaVoiceEngine:
+    """
+    Voix de Stella sur processeur : Piper parle (rapide), puis OpenVoice convertit le timbre vers
+    l'enregistrement de référence. Un peu plus rapide que le temps réel ; les empreintes de voix
+    sont calculées une fois et gardées sur le disque.
+    """
+
+    name = "stella"
+
+    def __init__(self):
+        import numpy as np
+        import soundfile as sf
+        import torch
+        from openvoice import utils as ov_utils
+        from openvoice.mel_processing import spectrogram_torch
+        from openvoice.models import SynthesizerTrn
+
+        torch.set_num_threads(THREADS)
+        self.np, self.sf, self.torch, self._spectrogram = np, sf, torch, spectrogram_torch
+        self.base = engine("rapide")
+        self.hps = ov_utils.get_hparams_from_file(str(OPENVOICE_DIR / "config.json"))
+        self.sr = self.hps.data.sampling_rate
+        if self.base.sr != self.sr:
+            raise RuntimeError(f"fréquences incompatibles : Piper {self.base.sr} Hz, conversion {self.sr} Hz")
+        model = SynthesizerTrn(
+            len(getattr(self.hps, "symbols", [])), self.hps.data.filter_length // 2 + 1, n_speakers=self.hps.data.n_speakers, **self.hps.model
+        ).eval()
+        model.load_state_dict(torch.load(str(OPENVOICE_DIR / "checkpoint.pth"), map_location="cpu")["model"], strict=False)
+        self.model = model
+        self.tgt, self.src = self._fingerprints()
+
+    def _spec(self, samples):
+        h = self.hps.data
+        y = self.torch.FloatTensor(samples).unsqueeze(0)
+        return self._spectrogram(y, h.filter_length, h.sampling_rate, h.hop_length, h.win_length, center=False)
+
+    def _embed(self, samples):
+        with self.torch.no_grad():
+            return self.model.ref_enc(self._spec(samples).transpose(1, 2)).unsqueeze(-1)
+
+    def _float(self, pcm: bytes):
+        return self.np.frombuffer(pcm, dtype="<i2").astype("float32") / 32768.0
+
+    def _fingerprints(self):
+        """Empreinte de la voix de Stella (référence) et de la voix de base (Piper), mises en cache."""
+        stamp = f"{REF.stat().st_size}-{int(REF.stat().st_mtime)}-{PIPER_MODEL.name}"
+        cache = CACHE / f"empreintes-{hashlib.sha1(stamp.encode()).hexdigest()[:16]}.pt"
+        if cache.exists():
+            saved = self.torch.load(str(cache))
+            return saved["tgt"], saved["src"]
+        ref, sr = self.sf.read(str(REF), dtype="float32", always_2d=True)
+        ref = ref.mean(axis=1)
+        if sr != self.sr:
+            import librosa
+
+            ref = librosa.resample(ref, orig_sr=sr, target_sr=self.sr)
+        sample = self.base.pcm(
+            "Bonjour, je suis Stella, votre assistante. Je prépare vos documents, je réponds à vos questions et je travaille sur votre ordinateur."
+        )
+        tgt, src = self._embed(ref), self._embed(self._float(sample))
+        self.torch.save({"tgt": tgt, "src": src}, str(cache))
+        return tgt, src
+
+    def pcm(self, text: str) -> bytes:
+        samples = self._float(self.base.pcm(text))
+        spec = self._spec(samples)
+        with self.torch.no_grad():
+            out = self.model.voice_conversion(spec, self.torch.LongTensor([spec.size(-1)]), sid_src=self.src, sid_tgt=self.tgt, tau=0.3)
+        audio = out[0][0, 0].cpu().numpy()
+        return (self.np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+
+
 def engine(name: str):
     if name not in _engines:
-        _engines[name] = ChatterboxEngine() if name == "clonee" else PiperEngine()
+        _engines[name] = {"clonee": ChatterboxEngine, "stella": StellaVoiceEngine}.get(name, PiperEngine)()
     return _engines[name]
 
 
