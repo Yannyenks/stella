@@ -1072,6 +1072,10 @@ h3,
     border-color: transparent !important;
   }
   .stella-stage {
+    /* « clip » et non « hidden » : un cadre « hidden » reste défilable par le code. Le défilement
+       automatique vers le dernier message le décalait de 60 px et sortait l'en-tête de l'écran
+       (Cerveau, Parler à Stella) dès qu'une conversation avait commencé. */
+    overflow: clip !important;
     margin: 10px 10px 10px 0;
     height: calc(100% - 20px) !important;
     border-radius: 28px;
