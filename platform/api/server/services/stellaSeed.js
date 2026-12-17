@@ -71,6 +71,8 @@ async function seedStellaAgents() {
 
 /** Outils apparus dans une version récente, que l'agent STELLA reçoit à la mise à jour. */
 const STELLA_ADDED_SERVERS = ['studio'];
+/** Serveurs d'outils retirés : leur simple mention faisait attendre chaque message (reconnexions). */
+const STELLA_REMOVED_SERVERS = ['bureau'];
 const STELLA_AGENT_ID = 'agent_6A3M-teCY9U7zVezZe8n-';
 
 /**
@@ -80,10 +82,21 @@ const STELLA_AGENT_ID = 'agent_6A3M-teCY9U7zVezZe8n-';
 async function ensureStellaTools(configuredServers) {
   const Agent = mongoose.models.Agent;
   if (!Agent) return 0;
-  const wanted = STELLA_ADDED_SERVERS.filter((name) => configuredServers.has(name));
-  if (!wanted.length) return 0;
   const agent = await Agent.findOne({ id: STELLA_AGENT_ID }, { tools: 1, mcpServerNames: 1 }).lean();
   if (!agent) return 0;
+  // Retire les serveurs abandonnés qui ne sont plus configurés sur ce poste.
+  const stale = STELLA_REMOVED_SERVERS.filter(
+    (name) => !configuredServers.has(name) && ((agent.mcpServerNames ?? []).includes(name) || (agent.tools ?? []).includes(`sys__all__sys_mcp_${name}`)),
+  );
+  if (stale.length) {
+    await Agent.updateOne(
+      { id: STELLA_AGENT_ID },
+      { $pull: { mcpServerNames: { $in: stale }, tools: { $in: stale.map((name) => `sys__all__sys_mcp_${name}`) } } },
+    );
+    logger.info(`[STELLA] outils retirés de l'agent STELLA (serveurs abandonnés) : ${stale.join(', ')}`);
+  }
+  const wanted = STELLA_ADDED_SERVERS.filter((name) => configuredServers.has(name));
+  if (!wanted.length) return stale.length;
   const missing = wanted.filter((name) => !(agent.mcpServerNames ?? []).includes(name) || !(agent.tools ?? []).includes(`sys__all__sys_mcp_${name}`));
   if (!missing.length) return 0;
   await Agent.updateOne(

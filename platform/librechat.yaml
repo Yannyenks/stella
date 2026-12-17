@@ -78,16 +78,20 @@ mcpServers:
       - 'C:/Users/Lenovo 24/Documents/Stella/workspace/navigateur'
     timeout: 300000
   # Contrôle du bureau : écran, souris, clavier, applications.
-  bureau:
-    type: stdio
-    command: uvx
-    # Observation seulement : les actions passent par Constellation (arbitre de stella-core).
-    args: ['--python', '3.14', 'windows-mcp@0.9.1', 'serve', '--exclude-tools', 'PowerShell,Registry,Click,Type,Scroll,Move,Shortcut,MultiSelect,MultiEdit,Clipboard,App']
-    env:
-      ANONYMIZED_TELEMETRY: 'false'
-    timeout: 300000
-    # Démarrage à froid (tous les outils lancés ensemble) : délai d'initialisation large.
-    initTimeout: 90000
+  # bureau (windows-mcp) : désactivé le 2026-12-17. Il ne démarrait plus (paquets retéléchargés à
+  # chaque lancement, pas de réponse à l'initialisation) et chaque message attendait ses tentatives
+  # de connexion (≈ 2 min 30). L'observation du bureau est assurée par Constellation (bureau_fenetres,
+  # bureau_lire, bureau_percevoir), avec l'arbitre de stella-core.
+  # bureau:
+  #   type: stdio
+  #   command: uvx
+  #   # Observation seulement : les actions passent par Constellation (arbitre de stella-core).
+  #   args: ['--python', '3.14', 'windows-mcp@0.9.1', 'serve', '--exclude-tools', 'PowerShell,Registry,Click,Type,Scroll,Move,Shortcut,MultiSelect,MultiEdit,Clipboard,App']
+  #   env:
+  #     ANONYMIZED_TELEMETRY: 'false'
+  #   timeout: 300000
+  #   # Démarrage à froid (tous les outils lancés ensemble) : délai d'initialisation large.
+  #   initTimeout: 90000
 
   # Constellation (code propriétaire, ../stella-core) : toute action sur le PC passe par l'arbitre,
   # est journalisée avec son inverse et s'affiche avec un curseur fantôme.
