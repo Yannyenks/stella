@@ -75,6 +75,13 @@ const STELLA_ADDED_SERVERS = ['studio'];
 const STELLA_REMOVED_SERVERS = ['bureau'];
 const STELLA_AGENT_ID = 'agent_6A3M-teCY9U7zVezZe8n-';
 
+/** Consignes ajoutées à l'agent STELLA par les mises à jour (une seule fois chacune). */
+const STELLA_ADDED_INSTRUCTIONS = [
+  'DICTÉE VOCALE : un message peut venir de la reconnaissance vocale et contenir des erreurs phonétiques ' +
+    '(« douce » pour « douze », « fondu » pour « font du », mots coupés, ponctuation absente). Interprète toujours le sens ' +
+    'le plus plausible dans le contexte, réponds à cette question-là, et ne relève l’erreur que si un doute réel subsiste.',
+];
+
 /**
  * Mise à niveau idempotente : l'agent STELLA reçoit les serveurs d'outils ajoutés depuis sa
  * création (ex. le Studio d'images), s'ils sont configurés sur ce poste. Rien n'est retiré.
@@ -82,8 +89,13 @@ const STELLA_AGENT_ID = 'agent_6A3M-teCY9U7zVezZe8n-';
 async function ensureStellaTools(configuredServers) {
   const Agent = mongoose.models.Agent;
   if (!Agent) return 0;
-  const agent = await Agent.findOne({ id: STELLA_AGENT_ID }, { tools: 1, mcpServerNames: 1 }).lean();
+  const agent = await Agent.findOne({ id: STELLA_AGENT_ID }, { tools: 1, mcpServerNames: 1, instructions: 1 }).lean();
   if (!agent) return 0;
+  const missingInstructions = STELLA_ADDED_INSTRUCTIONS.filter((text) => !(agent.instructions ?? '').includes(text.slice(0, 40)));
+  if (missingInstructions.length) {
+    await Agent.updateOne({ id: STELLA_AGENT_ID }, { $set: { instructions: [agent.instructions ?? '', ...missingInstructions].filter(Boolean).join('\n\n') } });
+    logger.info(`[STELLA] consignes ajoutées à l'agent STELLA : ${missingInstructions.length}`);
+  }
   // Retire les serveurs abandonnés qui ne sont plus configurés sur ce poste.
   const stale = STELLA_REMOVED_SERVERS.filter(
     (name) => !configuredServers.has(name) && ((agent.mcpServerNames ?? []).includes(name) || (agent.tools ?? []).includes(`sys__all__sys_mcp_${name}`)),
@@ -114,6 +126,16 @@ function startStellaSeed() {
       const { getAppConfig } = require('~/server/services/Config');
       const config = await getAppConfig({ baseOnly: true });
       const servers = new Set(Object.keys(config?.mcpConfig ?? config?.mcpServers ?? {}));
+      // Disponibilité vérifiée dès le démarrage : le modèle de l'agent STELLA, la relève et le modèle
+      // rapide. Un modèle saturé est écarté avant le premier message, au lieu de le bloquer.
+      try {
+        const brain = require('~/server/services/stellaBrain');
+        const stella = await mongoose.models.Agent?.findOne({ id: STELLA_AGENT_ID }, { provider: 1, model: 1 }).lean();
+        const first = stella ? [{ endpoint: stella.provider, model: stella.model }] : [];
+        for (const b of [...first, ...brain.platformFallbacks(), brain.platformFast()].filter(Boolean)) brain.watch(b, null);
+      } catch (error) {
+        logger.warn(`[STELLA] vérification des modèles au démarrage : ${error.message}`);
+      }
       await ensureStellaTools(servers);
       // Agents métiers : créés ou mis à jour, partagés, et confiés à Stella pour la délégation.
       const { syncBusinessAgents } = require('~/server/services/stellaAgents');

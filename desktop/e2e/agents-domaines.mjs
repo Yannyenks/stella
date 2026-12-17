@@ -31,6 +31,8 @@ const TASKS = [
   { agent: 'microfinance', q: 'Calcule la mensualité constante d’un prêt de 5 000 000 FCFA à 18 % par an sur 24 mois.', a: [/249[\s  .]?6[12]\d/] },
   { agent: 'ecole', q: "Un élève a 12 en mathématiques (coefficient 2), 15 en français (coefficient 3) et 9 en anglais (coefficient 1). Quelle est sa moyenne ?", a: [/\b13\b/] },
   { agent: 'immobilier', q: "Un appartement acheté 30 000 000 FCFA est loué 250 000 FCFA par mois. Quelle est sa rentabilité locative brute annuelle ?", a: [/\b10\s*%/] },
+  // Dictée mal transcrite (« douce » pour « douze ») : Stella doit comprendre le sens plausible.
+  { agent: null, q: 'Combien font douce fois douze ?', a: [/\b144\b/] },
   { agent: null, q: "Calcule le délai de récupération d'un investissement de 80 000 000 FCFA qui dégage 20 000 000 FCFA de flux net par an.", a: [/\b4\s*ans/i] },
 ];
 

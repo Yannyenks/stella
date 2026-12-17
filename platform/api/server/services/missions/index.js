@@ -181,4 +181,4 @@ function createMissionService({ publish }) {
   };
 }
 
-module.exports = { createMissionService, createBrainRouter, DEFAULT_MAX_AGENTS };
+module.exports = { createMissionService, createBrainRouter, resolveEndpoint, DEFAULT_MAX_AGENTS };

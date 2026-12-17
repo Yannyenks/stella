@@ -342,6 +342,51 @@ def speech(req: SpeechRequest):
     return Response(to_mp3(audio, tts.sr), media_type="audio/mpeg")
 
 
+def groq_key() -> str | None:
+    """Clé Groq : environnement, sinon ~/.stella/cles.env (jamais écrite dans les journaux)."""
+    key = os.environ.get("GROQ_API_KEY")
+    if key:
+        return key.strip()
+    try:
+        keys_file = Path(os.environ.get("STELLA_KEYS_FILE", Path.home() / ".stella" / "cles.env"))
+        for line in keys_file.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("GROQ_API_KEY="):
+                return line.split("=", 1)[1].strip().strip("'\"") or None
+    except OSError:
+        return None
+    return None
+
+
+def cloud_transcribe(data: bytes, filename: str, language: str) -> str | None:
+    """Transcription Groq (whisper-large-v3-turbo) ; None si pas de clé ou en cas d'échec."""
+    key = groq_key()
+    if not key:
+        return None
+    import json
+    import urllib.request
+    import uuid
+
+    boundary = uuid.uuid4().hex
+    fields = {"model": "whisper-large-v3-turbo", "language": language, "prompt": VOCABULARY, "response_format": "json", "temperature": "0"}
+    body = b""
+    for name, value in fields.items():
+        body += f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+    body += f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{Path(filename).name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
+    body += data + f"\r\n--{boundary}--\r\n".encode()
+    request = urllib.request.Request(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+        data=body,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            return json.loads(response.read().decode("utf-8")).get("text", "").strip()
+    except Exception as error:  # réseau, quota, clé refusée : écoute sur le PC
+        print(f"[voix] écoute dans le nuage indisponible ({type(error).__name__}) : écoute sur le PC", flush=True)
+        return None
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcriptions(file: UploadFile = File(...), language: str = Form("fr"), model: str = Form(None)):
     data = await file.read()
@@ -353,6 +398,12 @@ async def transcriptions(file: UploadFile = File(...), language: str = Form("fr"
         path = tmp.name
     try:
         started = time.time()
+        # Écoute dans le nuage (Groq, grand modèle Whisper) si une clé est confiée : précise et
+        # quasi instantanée. En cas d'échec, l'écoute sur le PC prend le relais.
+        cloud = cloud_transcribe(data, file.filename or "audio.webm", (language or "fr")[:2])
+        if cloud is not None:
+            print(f"[voix] écoute (nuage) : {len(cloud)} caractères en {time.time() - started:.2f} s", flush=True)
+            return JSONResponse({"text": cloud})
         with _listen_lock:
             segments, _ = stt().transcribe(
                 path,

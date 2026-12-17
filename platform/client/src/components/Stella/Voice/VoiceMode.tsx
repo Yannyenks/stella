@@ -19,6 +19,75 @@ const END_SILENCE_MS = 750;
 const MAX_TURN_MS = 30_000;
 const NO_SPEECH_MS = 12_000;
 
+type ListenMode = 'navigateur' | 'pc';
+type VoiceChoice = 'stella' | 'rapide';
+
+/** Reconnaissance vocale du navigateur (Edge, Chrome) : transcription en direct, instantanée. */
+type BrowserRecognition = {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  onspeechstart: (() => void) | null;
+};
+
+function browserRecognition(): (new () => BrowserRecognition) | null {
+  if (typeof window === 'undefined') return null;
+  // L'application de bureau (Electron) n'a pas de service de reconnaissance : écoute sur le PC.
+  if (/Electron/i.test(navigator.userAgent)) return null;
+  const w = window as unknown as { SpeechRecognition?: new () => BrowserRecognition; webkitSpeechRecognition?: new () => BrowserRecognition };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function browserVoiceAvailable() {
+  return typeof window !== 'undefined' && 'speechSynthesis' in window;
+}
+
+/** Meilleure voix française du navigateur : voix « naturelles » (Edge) en priorité. */
+function frenchVoice(): SpeechSynthesisVoice | null {
+  const voices = window.speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith('fr'));
+  return (
+    voices.find((v) => /natural|neural|online/i.test(v.name) && /fr-FR/i.test(v.lang)) ??
+    voices.find((v) => /natural|neural|online/i.test(v.name)) ??
+    voices.find((v) => /fr-FR/i.test(v.lang)) ??
+    voices[0] ??
+    null
+  );
+}
+
+function speakWithBrowser(text: string) {
+  return new Promise<void>((resolve) => {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'fr-FR';
+    u.rate = 1.05;
+    const voice = frenchVoice();
+    if (voice) u.voice = voice;
+    u.onend = () => resolve();
+    u.onerror = () => resolve();
+    window.speechSynthesis.speak(u);
+  });
+}
+
+function readPref(key: string, fallback: string) {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writePref(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* préférence non conservée : sans conséquence */
+  }
+}
+
 /**
  * Morceaux à prononcer : la première phrase seule (pour parler au plus vite), puis des groupes de
  * phrases d'environ 220 caractères. Le Markdown est retiré.
@@ -77,16 +146,25 @@ export default function VoiceMode() {
   /** Numéro de la lecture en cours : une interruption l'invalide. */
   const speakTurn = useRef(0);
 
+  const [listenMode, setListenMode] = useState<ListenMode>(() => readPref('stella-ecoute', 'pc') as ListenMode);
+  const [voiceMode, setVoiceMode] = useState<VoiceChoice>(() => readPref('stella-voix', 'stella') as VoiceChoice);
+  const voiceRef = useRef<VoiceChoice>(voiceMode);
+  voiceRef.current = voiceMode;
+  const recognition = useRef<BrowserRecognition | null>(null);
+
   const stopAudio = () => {
     audio.current?.pause();
     if (audio.current?.src) URL.revokeObjectURL(audio.current.src);
     audio.current = null;
+    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
   };
 
   const close = useCallback(() => {
     active.current = false;
     waitingReply.current = false;
     if (recorder.current?.state === 'recording') recorder.current.stop();
+    recognition.current?.abort();
+    recognition.current = null;
     stream.current?.getTracks().forEach((t) => t.stop());
     stream.current = null;
     stopAudio();
@@ -105,12 +183,14 @@ export default function VoiceMode() {
    * écrite (la voix prépare les suivantes pendant que Stella parle), sans attendre la fin de la
    * réponse. Quand tout est dit, Stella écoute de nouveau. Toucher l'orbe interrompt tout.
    */
-  const queue = useRef<Promise<ArrayBuffer | null>[]>([]);
+  const queue = useRef<Promise<ArrayBuffer | string | null>[]>([]);
   const consumed = useRef(0);
   const playing = useRef(false);
   const replyDone = useRef(false);
 
-  const synth = (chunk: string) => {
+  /** Voix de Stella (serveur, timbre de la référence) ou voix rapide du navigateur (immédiate). */
+  const synth = (chunk: string): Promise<ArrayBuffer | string | null> => {
+    if (voiceRef.current === 'rapide' && browserVoiceAvailable()) return Promise.resolve(chunk);
     const form = new FormData();
     form.append('input', chunk);
     form.append('voice', 'stella');
@@ -128,7 +208,9 @@ export default function VoiceMode() {
     playing.current = true;
     setPhase('parole');
     const data = await queue.current.shift();
-    if (data && still()) {
+    if (typeof data === 'string' && still()) {
+      await speakWithBrowser(data);
+    } else if (data && still()) {
       await new Promise<void>((resolve) => {
         const player = new Audio(URL.createObjectURL(new Blob([data], { type: 'audio/mpeg' })));
         audio.current = player;
@@ -168,10 +250,81 @@ export default function VoiceMode() {
   );
 
   /** Écoute une phrase : s'arrête après un court silence, transcrit, envoie. */
+  /** Envoie la phrase entendue à Stella ; la lecture de la réponse repart de zéro. */
+  const send = useCallback(
+    (said: string) => {
+      setHeard(said);
+      setPhase('reflexion');
+      speakTurn.current++;
+      queue.current = [];
+      consumed.current = 0;
+      replyDone.current = false;
+      waitingReply.current = true;
+      sawSubmitting.current = false;
+      ask({ text: said });
+    },
+    [ask],
+  );
+
+  const listenModeRef = useRef(listenMode);
+  listenModeRef.current = listenMode;
+
+  /**
+   * Écoute du navigateur : les mots s'affichent pendant qu'on parle, la phrase est prête dès qu'on
+   * s'arrête. En cas d'échec (réseau, service indisponible), l'écoute sur le PC prend le relais.
+   */
+  const listenWithBrowser = useCallback(
+    (Recognition: new () => BrowserRecognition) => {
+      const rec = new Recognition();
+      recognition.current = rec;
+      rec.lang = 'fr-FR';
+      rec.interimResults = true;
+      rec.continuous = false;
+      let finalText = '';
+      let fallback = false;
+      rec.onspeechstart = () => setLevel(0.6);
+      rec.onresult = (e) => {
+        let interim = '';
+        finalText = '';
+        for (let i = 0; i < e.results.length; i++) {
+          const part = e.results[i][0].transcript;
+          if (e.results[i].isFinal) finalText += part;
+          else interim += part;
+        }
+        setHeard((finalText + interim).trim());
+        setLevel(0.3 + Math.random() * 0.5);
+      };
+      rec.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          fail('Micro inaccessible : autorisez-le dans le navigateur (icône du cadenas).');
+        } else if (e.error === 'network' || e.error === 'language-not-supported') {
+          fallback = true; // service du navigateur indisponible : écoute sur le PC
+        }
+      };
+      rec.onend = () => {
+        recognition.current = null;
+        setLevel(0);
+        if (!active.current) return;
+        const said = finalText.trim();
+        if (said) return send(said);
+        if (fallback) {
+          listenModeRef.current = 'pc';
+          setListenMode('pc');
+          return listenRef.current();
+        }
+        setPhase('pret'); // personne n'a parlé : l'orbe attend un toucher
+      };
+      rec.start();
+    },
+    [fail, send],
+  );
+
   const listen = useCallback(async () => {
     if (!active.current) return;
     setError('');
     setPhase('ecoute');
+    const Recognition = listenModeRef.current === 'navigateur' ? browserRecognition() : null;
+    if (Recognition) return listenWithBrowser(Recognition);
     try {
       stream.current ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch {
@@ -229,22 +382,13 @@ export default function VoiceMode() {
         const said = (text ?? '').trim();
         if (!active.current) return;
         if (!said) return listenRef.current();
-        setHeard(said);
-        setPhase('reflexion');
-        // Nouvelle réponse : la lecture repart de zéro.
-        speakTurn.current++;
-        queue.current = [];
-        consumed.current = 0;
-        replyDone.current = false;
-        waitingReply.current = true;
-        sawSubmitting.current = false;
-        ask({ text: said });
+        send(said);
       } catch {
         fail('Transcription impossible : la voix de STELLA est-elle démarrée ?');
       }
     };
     rec.start(250);
-  }, [ask, fail]);
+  }, [send, fail, listenWithBrowser]);
   listenRef.current = listen;
 
   /** Dernière réponse de Stella (texte affiché), pendant qu'elle s'écrit ou une fois finie. */
@@ -296,6 +440,7 @@ export default function VoiceMode() {
     }
     if (phase === 'ecoute') {
       if (recorder.current?.state === 'recording') recorder.current.stop();
+      recognition.current?.stop();
       return;
     }
     if (phase === 'pret' || phase === 'erreur') listen();
@@ -324,6 +469,36 @@ export default function VoiceMode() {
             {phase === 'erreur' ? error : LABELS[phase]}
           </p>
           {heard && <p className="stv-heard">« {heard} »</p>}
+          <div className="stv-options" role="group" aria-label="Réglages de la voix">
+            {browserRecognition() && (
+              <button
+                type="button"
+                className={listenMode === 'navigateur' ? 'is-on' : ''}
+                onClick={() => {
+                  const next: ListenMode = listenMode === 'navigateur' ? 'pc' : 'navigateur';
+                  setListenMode(next);
+                  writePref('stella-ecoute', next);
+                }}
+                title="Écoute du navigateur : instantanée et précise (votre voix passe par le service du navigateur). Sinon, écoute sur le PC (hors ligne, plus lente)."
+              >
+                Écoute : {listenMode === 'navigateur' ? 'instantanée' : 'sur le PC'}
+              </button>
+            )}
+            {browserVoiceAvailable() && (
+              <button
+                type="button"
+                className={voiceMode === 'rapide' ? 'is-on' : ''}
+                onClick={() => {
+                  const next: VoiceChoice = voiceMode === 'stella' ? 'rapide' : 'stella';
+                  setVoiceMode(next);
+                  writePref('stella-voix', next);
+                }}
+                title="Voix de Stella (votre enregistrement, un peu plus lente) ou voix rapide du navigateur (immédiate)."
+              >
+                Voix : {voiceMode === 'stella' ? 'Stella' : 'rapide'}
+              </button>
+            )}
+          </div>
           <p className="stv-hint">Échap pour quitter · touchez l’orbe pour l’interrompre</p>
           <button type="button" className="stv-close" onClick={close} aria-label="Fermer le mode vocal">
             ×

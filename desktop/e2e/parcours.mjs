@@ -45,6 +45,8 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true, args 
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', permissions: ['microphone'] });
 const page = await context.newPage();
 const consoleErrors = [];
+let crashed = false;
+page.on('crash', () => (crashed = true));
 page.on('console', (m) => m.type() === 'error' && consoleErrors.push(m.text().slice(0, 200)));
 const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
 
@@ -92,6 +94,8 @@ await step('question écrite : 17 × 23', async () => {
 
 if (VOICE_WAV) {
   await step('question à la voix : 12 × 12, réponse lue à voix haute', async () => {
+    // Mode d'écoute : « pc » (Whisper, micro simulé fiable) ou « navigateur » (service du navigateur).
+    await page.evaluate((mode) => localStorage.setItem('stella-ecoute', mode), process.env.STELLA_E2E_ECOUTE || 'pc');
     await page.goto(`${BASE}/c/new`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('textbox').first().waitFor({ timeout: 30_000 });
     const tts = page.waitForResponse((r) => r.url().includes('/speech/tts') && r.request().method() === 'POST', { timeout: 240_000 });
@@ -102,10 +106,19 @@ if (VOICE_WAV) {
     await page.getByRole('button', { name: /Parler à Stella/i }).click();
     await page.locator('.stv-panel').waitFor({ timeout: 10_000 });
     await shot('3-orbe-ecoute');
-    const sttResponse = await stt;
-    const heardAt = Date.now();
-    const heard = (await sttResponse.json().catch(() => ({}))).text;
-    if (!heard) throw new Error(`transcription vide (statut ${sttResponse.status()})`);
+    let heard;
+    let heardAt;
+    if ((process.env.STELLA_E2E_ECOUTE || 'pc') === 'navigateur') {
+      // Écoute du navigateur : la phrase apparaît dans l'orbe pendant qu'on parle.
+      await page.waitForFunction(() => document.querySelector('.stv-heard')?.textContent?.length > 3, null, { timeout: 60_000 });
+      heard = (await page.locator('.stv-heard').innerText()).replace(/[«»]/g, '').trim();
+      heardAt = Date.now();
+    } else {
+      const sttResponse = await stt;
+      heardAt = Date.now();
+      heard = (await sttResponse.json().catch(() => ({}))).text;
+      if (!heard) throw new Error(`transcription vide (statut ${sttResponse.status()})`);
+    }
     await waitReply(/\b144\b/, 180_000);
     const ttsResponse = await tts;
     const firstVoiceAt = (await ttsResponse.finished().then(() => Date.now()));
@@ -119,6 +132,7 @@ if (VOICE_WAV) {
 await browser.close();
 console.log(`\nCaptures : ${OUT}`);
 if (consoleErrors.length) console.log(`Erreurs de la console du navigateur (${consoleErrors.length}) : ${consoleErrors.slice(0, 3).join(' | ')}`);
+if (crashed) console.log('LA PAGE A PLANTÉ pendant le parcours');
 const failed = results.filter((r) => !r.ok).length;
 console.log(failed ? `${failed} étape(s) en échec` : 'Parcours complet réussi');
 process.exit(failed ? 1 : 0);

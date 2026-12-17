@@ -127,6 +127,65 @@ function pick(chain) {
   return chain.find(isUp) ?? chain[0] ?? null;
 }
 
+/**
+ * Vérification de disponibilité : un modèle saturé peut ne jamais répondre, sans erreur, et la
+ * relève (déclenchée par les erreurs) ne joue pas. Les modèles utilisés récemment reçoivent donc
+ * toutes les 90 s une toute petite demande ; sans réponse en 20 s, ils sont mis de côté 5 min et le
+ * suivant de la relève prend la main AVANT qu'un message reste bloqué. Fournisseurs au format
+ * OpenAI seulement (les fournisseurs intégrés signalent leurs pannes par des erreurs).
+ */
+const PROBE_EVERY_MS = 90_000;
+const PROBE_TIMEOUT_MS = 20_000;
+const watched = new Map();
+let prober = null;
+
+function watch(brain, userId) {
+  if (!brain || NATIVE_PROVIDERS.has(brain.endpoint)) return;
+  const fresh = !watched.has(idOf(brain));
+  watched.set(idOf(brain), { brain, userId, at: Date.now() });
+  // Nouveau modèle en service : vérifié tout de suite, sans attendre le prochain tour.
+  if (fresh && process.env.NODE_ENV !== 'test') {
+    const { resolveEndpoint } = require('./missions');
+    probeModel(brain, userId, { resolve: resolveEndpoint }).catch(() => undefined);
+  }
+  if (!prober && process.env.NODE_ENV !== 'test') {
+    prober = setInterval(() => probeAll().catch(() => undefined), PROBE_EVERY_MS);
+    prober.unref?.();
+  }
+}
+
+async function probeModel(brain, userId, { resolve, fetchImpl = fetch, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+  const { baseURL, apiKey } = await resolve(brain.endpoint, userId);
+  const t0 = Date.now();
+  try {
+    const response = await fetchImpl(`${String(baseURL).replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model: brain.model, messages: [{ role: 'user', content: 'OK' }], max_tokens: 1, stream: false }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.ok) return { ok: true, ms: Date.now() - t0 };
+    const error = Object.assign(new Error(`statut ${response.status}`), { status: response.status });
+    return { ok: false, failure: markDown(brain, error) };
+  } catch (error) {
+    // Aucune réponse à temps : le modèle est traité comme saturé.
+    down.set(idOf(brain), { until: Date.now() + 5 * 60_000, reason: 'ne répond pas' });
+    logger.warn(`[STELLA] ${idOf(brain)} ne répond pas en ${PROBE_TIMEOUT_MS / 1000} s : mis de côté 5 min, la relève prend la main`);
+    return { ok: false, timeout: error?.name === 'TimeoutError' };
+  }
+}
+
+async function probeAll() {
+  const { resolveEndpoint } = require('./missions');
+  for (const [key, entry] of watched) {
+    if (Date.now() - entry.at > 30 * 60_000) {
+      watched.delete(key);
+      continue;
+    }
+    await probeModel(entry.brain, entry.userId, { resolve: resolveEndpoint }).catch(() => undefined);
+  }
+}
+
 /** État de la relève pour l'interface : modèle en service et modèles mis de côté. */
 function healthOf(chain) {
   return {
@@ -204,6 +263,9 @@ async function applyBrain(req, agent, deps = { getBrain }) {
     const fast = level === 'simple' && rapide && isUp(rapide) ? rapide : null;
     const brain = fast ?? pick(chainFor(chosen, { endpoint: agent.provider, model: agent.model }));
     if (!brain) return agent;
+    // Surveillé : le modèle et ceux de sa relève, pour écarter à temps un modèle qui ne répond plus.
+    for (const b of chainFor(chosen, { endpoint: agent.provider, model: agent.model }).slice(0, 3)) watch(b, req.user.id);
+    if (fast) watch(fast, req.user.id);
     const sameProvider = brain.endpoint === agent.provider;
     const params = sameProvider ? { ...(agent.model_parameters ?? {}) } : {};
     if (!sameProvider && agent.model_parameters?.temperature != null) params.temperature = agent.model_parameters.temperature;
@@ -238,6 +300,8 @@ module.exports = {
   brainOptions,
   stellaAgentIds,
   chainFor,
+  probeModel,
+  watch,
   platformFast,
   contextWindowOf,
   platformFallbacks,

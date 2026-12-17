@@ -139,3 +139,27 @@ test('missions : la relève passe au modèle suivant quand le premier est durabl
   assert.equal(out.model, 'qwen-relai-missions');
   assert.match(out.result, /Étape relayée/);
 });
+
+test('modèle qui ne répond plus (sans erreur) : écarté par la vérification, la relève prend la main', async () => {
+  const brain = require(path.join(services, '..', 'stellaBrain.js'));
+  const stella = { id: 'agent_stella', provider: 'NVIDIA-reserve', model: 'nvidia/ultra-muet-test', model_parameters: {} };
+  const req = { user: { id: 'p1' }, body: { text: 'Analyse la trésorerie du trimestre' }, config: { modelSpecs: { list: [{ preset: { endpoint: 'agents', agent_id: 'agent_stella' } }] } } };
+  const silent = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      const keep = setTimeout(() => {}, 10_000);
+      init.signal.addEventListener('abort', () => (clearTimeout(keep), reject(init.signal.reason)));
+    });
+  const result = await brain.probeModel({ endpoint: 'NVIDIA-reserve', model: 'nvidia/ultra-muet-test' }, 'p1', {
+    resolve: async () => ({ baseURL: 'http://127.0.0.1:9/v1', apiKey: 'x' }),
+    fetchImpl: silent,
+    timeoutMs: 50,
+  });
+  assert.equal(result.ok, false);
+  const next = await brain.applyBrain(req, stella, { getBrain: async () => null });
+  assert.notEqual(next.model, 'nvidia/ultra-muet-test', 'le modèle muet est écarté');
+  const ok = await brain.probeModel({ endpoint: 'NVIDIA', model: 'qwen-ok-test' }, 'p1', {
+    resolve: async () => ({ baseURL: 'http://x/v1', apiKey: 'x' }),
+    fetchImpl: async () => ({ ok: true, status: 200 }),
+  });
+  assert.equal(ok.ok, true);
+});
